@@ -369,7 +369,7 @@ const checkTimeout = 30 * time.Second
 func (c *Client) CheckUpdate(ctx context.Context) error {
 	hc := *c.HTTP
 	hc.Timeout = checkTimeout
-	return c.sendVia(ctx, &hc, http.MethodPost, "/api/update/check", nil)
+	return c.sendVia(ctx, &hc, http.MethodPost, "/api/update/check", struct{}{})
 }
 
 // InstallUpdate asks the daemon to install the available update (POST /api/update/install). It installs at once, or

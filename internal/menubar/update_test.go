@@ -109,15 +109,15 @@ func TestInstallUpdateSendsAnEmptyObjectNeverForce(t *testing.T) {
 	}
 }
 
-func TestCheckUpdateSendsNoBody(t *testing.T) {
+func TestCheckUpdateSendsAJSONBody(t *testing.T) {
 	f := &fakeAPI{status: 200, body: `{"state":"up_to_date"}`}
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	if err := NewClient(srv.URL).CheckUpdate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 1 || strings.Join(strings.Fields(f.calls[0]), " ") != "POST /api/update/check" {
-		t.Fatalf("calls %q: want a POST without content type or body", f.calls)
+	if len(f.calls) != 1 || f.calls[0] != "POST /api/update/check application/json {}" {
+		t.Fatalf("calls %q: the daemon rejects a POST without Content-Type: application/json (415)", f.calls)
 	}
 }
 
