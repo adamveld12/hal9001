@@ -19,8 +19,12 @@ type RunSpec struct {
 	Image string
 	// Repo and Ref seed the workdir with a git clone; both optional.
 	Repo, Ref string
-	// GitToken authenticates the clone (https remotes) and is not left in the environment or git config.
+	// GitToken authenticates the clone (https remotes) and is not left in the environment or git config. With GitDir
+	// it stays on the host.
 	GitToken string
+	// GitDir is the host directory holding bare mirrors; when set with Repo, the host seeds the workdir through a
+	// stand-in origin and GitToken stays on the host. Empty clones inside the sandbox.
+	GitDir string
 	// Input is written to input.json in the workdir; nil writes nothing.
 	Input []byte
 	// Env is added to the backend env for this run. Its values are redacted from output.
@@ -228,6 +232,9 @@ func (s redactSession) Describe() SessionInfo {
 	}
 	return SessionInfo{Workdir: s.Workdir()}
 }
+
+// Git is the stand-in remote of the wrapped session.
+func (s redactSession) Git() *GitRemote { return GitOf(s.Session) }
 
 func (s redactSession) Exec(ctx context.Context, cmd string, stdin []byte, timeout time.Duration) (ExecResult, error) {
 	res, err := s.Session.Exec(ctx, cmd, stdin, timeout)

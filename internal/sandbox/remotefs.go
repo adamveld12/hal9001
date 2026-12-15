@@ -44,11 +44,17 @@ type remoteSession struct {
 	b64Read bool
 	closeFn func(ctx context.Context, success bool) error
 	info    SessionInfo
+	git     *GitRemote // set by seeding
 	// locks orders the file replacements (WriteFile and EditFile) of the session by path.
 	locks pathLocks
 }
 
 func (s *remoteSession) Workdir() string { return s.workdir }
+
+func (s *remoteSession) attachGit(g *GitRemote) { s.git = g }
+
+// Git is the stand-in remote of the session, nil without one.
+func (s *remoteSession) Git() *GitRemote { return s.git }
 
 func (s *remoteSession) Describe() SessionInfo {
 	info := s.info

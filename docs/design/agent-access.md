@@ -173,8 +173,12 @@ Limits and redaction:
 ## Workspace seeding
 
 At run start the sandbox workdir gets:
-- an optional git clone of the node's `repo:` at `ref:` (credentials from the user's `gh` auth, supplied only to the
-  clone and not left in the environment),
+- an optional git clone of the node's `repo:` at `ref:`. The local backend clones directly with the user's `gh`
+  credentials. Remote backends are seeded from a bare mirror on the Mac (`<home>/data/git/`) through a stand-in
+  `origin` inside the sandbox (`.hal/origin.git`): the GitHub token never enters the sandbox. After each shell command
+  hal forwards branches the agent pushed to the stand-in to GitHub, under the sandbox's shell policy: a push the policy
+  asks about runs only when the user approved a command line that itself pushes. Pushes to the default branch, tags and
+  branch deletions are not forwarded, and a push that GitHub moved under is rejected (force-with-lease),
 - `input.json` with the node input payload.
 
 ## Environment and secrets
