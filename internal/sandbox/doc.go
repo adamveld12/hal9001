@@ -26,7 +26,8 @@
 //
 //   - Prepare creates the workdir (per_run: one per run; persistent: reused, with a per-run directory on
 //     docker, kubernetes and depot), seeds it (optional git clone of Repo at Ref, then input.json) and returns
-//     a Session. The clone token reaches only the clone command.
+//     a Session. On the local backend the clone token reaches only the clone command; on the others the host does the
+//     git work (see Git) and the token never enters the sandbox.
 //   - File paths are relative to Session.Workdir (absolute paths inside it are accepted). A path that leaves
 //     the workdir lexically (..) or through a symlink fails with ErrEscape; missing files wrap
 //     fs.ErrNotExist (ErrNotFound); files above MaxFileSize fail with ErrTooLarge. Exec output is cut at
@@ -55,6 +56,20 @@
 // ttl <= 0, or when a new Hold uses the same key), Take(key) hands it to a new owner and CloseAll closes everything
 // on shutdown. NewKeeper takes an agent.Clock so tests advance time by hand. Adopt moves a held session's log to a
 // new RunLog when a conversation takes the sandbox over.
+//
+// # Git
+//
+// With RunSpec.GitDir (Manager.Open sets <home>/data/git for every backend but local) the host keeps a bare mirror of
+// Repo under GitDir and the sandbox's `origin` is a bare stand-in repository at <workdir>/.hal/origin.git; the
+// agent uses ordinary git against it without credentials. The host moves commits both ways as bundles through
+// Exec, WriteFile and ReadFileRaw and runs the real fetch and push on the host with the token (GitRemote, found with
+// GitOf). Everything read from the sandbox (ref names, commit ids, bundles) is validated or checked by git, and
+// the host runs git without hooks, system or user config.
+//
+// The invariant: after every seed, Refresh and Sync the stand-in's refs/heads/* equal GitHub's branches as the host
+// last saw them, and GitRemote holds exactly that map. Anything else under refs/heads in the stand-in was pushed by
+// the agent since. Sync forwards it with a lease on the old value (never the default branch, tags or deletions) after
+// the caller's allow function agrees.
 //
 // # Approval
 //

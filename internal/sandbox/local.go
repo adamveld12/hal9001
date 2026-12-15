@@ -86,7 +86,13 @@ type localSession struct {
 	timeout time.Duration
 	env     map[string]string
 	info    SessionInfo
+	git     *GitRemote // set by seeding
 }
+
+func (s *localSession) attachGit(g *GitRemote) { s.git = g }
+
+// Git is the stand-in remote of the session, nil without one.
+func (s *localSession) Git() *GitRemote { return s.git }
 
 func (s *localSession) Workdir() string { return s.dir }
 

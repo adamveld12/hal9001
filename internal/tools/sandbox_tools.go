@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +18,8 @@ import (
 
 // SandboxOptions configures SandboxProvider.
 type SandboxOptions struct {
-	// GitToken returns the token used to clone RunSpec.Repo; nil uses the user's `gh auth token`.
+	// GitToken returns the token used to clone RunSpec.Repo and, on remote backends, to fetch and push on the host (it
+	// never enters the sandbox); nil uses the user's `gh auth token`.
 	GitToken func(ctx context.Context) string
 	// Log returns the run log of one sandbox session (provisioning, every operation, teardown); nil keeps no log. For a
 	// conversation's sandbox (rs.Conversation set) it opens a session that belongs to the conversation.
@@ -82,7 +84,7 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 	if err != nil {
 		return Extension{}, fmt.Errorf("sandbox %s: %w", run.Sandbox, err)
 	}
-	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg}
+	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run)}
 	return Extension{
 		Tools:     st.tools(),
 		Sandbox:   sess,
@@ -160,6 +162,16 @@ type sandboxTools struct {
 	// lease marks a conversation's sandbox, whose workdir can change when it is recreated: the tool descriptions
 	// then do not name it.
 	lease bool
+	// standIn is the repo whose stand-in origin the clone has (a repo on a remote backend); empty otherwise.
+	standIn string
+}
+
+// standInRepo names the repo the sandbox of run gets a stand-in origin for: a remote backend seeded with a repo.
+func standInRepo(run RunSpec) string {
+	if run.Repo == "" || run.Sandbox == spec.SandboxLocal {
+		return ""
+	}
+	return sandbox.CleanRepo(run.Repo)
 }
 
 // annotate tells the sandbox log which tool call the session operations that follow belong to.
@@ -288,7 +300,7 @@ func (s *sandboxTools) toolList() []Tool {
 		{
 			Name: "shell",
 			Description: "Run a shell command (sh -c) " + where + "; the working directory is the workdir. Returns stdout, stderr and " +
-				"the exit code; a non-zero exit is not a tool error. May need the user's approval.",
+				"the exit code; a non-zero exit is not a tool error. May need the user's approval." + s.standInNote(),
 			InputSchema: objSchema([]string{"command"}, map[string]any{
 				"command":         str("The command line."),
 				"stdin":           str("Optional text sent to the command's standard input."),
@@ -299,6 +311,16 @@ func (s *sandboxTools) toolList() []Tool {
 			Run:      s.shell,
 		},
 	}
+}
+
+// standInNote is the part of the shell description about the stand-in origin.
+func (s *sandboxTools) standInNote() string {
+	if s.standIn == "" {
+		return ""
+	}
+	return " `origin` in the clone is a stand-in for " + s.standIn + " with no GitHub credentials in the sandbox: after each command hal forwards " +
+		"branches pushed to it to GitHub (not the default branch, not tags, not branch deletions) and reports the outcome under `git:`. " +
+		"`git fetch` and `git pull` see GitHub's branches; use the GitHub tools for pull requests."
 }
 
 func decode(raw json.RawMessage, dst any) error {
@@ -405,11 +427,67 @@ func (s *sandboxTools) shell(ctx context.Context, c Call) (Result, error) {
 	if a.Stdin != "" {
 		stdin = []byte(a.Stdin)
 	}
-	res, err := s.sess.Exec(ctx, a.Command, stdin, time.Duration(a.TimeoutSeconds)*time.Second)
+	sess, err := s.session(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Text: FormatExec(res)}, nil
+	g := sandbox.GitOf(sess)
+	var gitLines []string
+	if g != nil && gitWord.MatchString(a.Command) {
+		if err := g.Refresh(ctx, sess); err != nil {
+			gitLines = append(gitLines, "refresh failed: "+err.Error())
+		}
+	}
+	res, err := sess.Exec(ctx, a.Command, stdin, time.Duration(a.TimeoutSeconds)*time.Second)
+	if err != nil {
+		return Result{}, err
+	}
+	text := FormatExec(res)
+	if g != nil {
+		lines, err := g.Sync(ctx, sess, s.allowPush(c, a.Command))
+		gitLines = append(gitLines, lines...)
+		if err != nil {
+			gitLines = append(gitLines, "sync failed: "+err.Error())
+		}
+	}
+	if len(gitLines) > 0 {
+		text += "git:\n" + strings.Join(gitLines, "\n") + "\n"
+	}
+	return Result{Text: text}, nil
+}
+
+var (
+	gitWord = regexp.MustCompile(`\bgit\b`)
+	// pushWord finds a command line that visibly pushes. The user's approval of a command that does not say so
+	// cannot authorize a push it makes behind the scenes.
+	pushWord = regexp.MustCompile(`(?s)\bgit\b.*\bpush\b`)
+)
+
+// session is the sandbox session a call uses. A conversation's lease can replace its sandbox between calls, so the
+// stand-in remote is resolved on the session of each call.
+func (s *sandboxTools) session(ctx context.Context) (sandbox.Session, error) {
+	if l, ok := s.sess.(*lease); ok {
+		return l.session(ctx)
+	}
+	return s.sess, nil
+}
+
+// allowPush decides, under the shell policy, on a push of the stand-in that command made. A policy that asks for
+// approval is satisfied only by the user's approval of a command line that itself pushes.
+func (s *sandboxTools) allowPush(c Call, command string) func(string) error {
+	return func(push string) error {
+		d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": push})
+		switch d.Action {
+		case spec.RuleDeny:
+			return fmt.Errorf("denied by the %s sandbox policy: %s", s.name, d.Reason)
+		case spec.RuleApprove:
+			if strings.HasPrefix(c.Approval, "approved") && pushWord.MatchString(command) {
+				return nil
+			}
+			return fmt.Errorf("the %s sandbox policy asks for approval of `%s`; run exactly that command so the user can approve it", s.name, push)
+		}
+		return nil
+	}
 }
 
 // FormatExec renders a command result for the agent.

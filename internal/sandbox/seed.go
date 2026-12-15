@@ -3,8 +3,10 @@ package sandbox
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os/exec"
+	"path"
 	"strings"
 	"time"
 )
@@ -14,24 +16,13 @@ const cloneTimeout = 10 * time.Minute
 
 // seed writes the run's initial workspace: an optional clone of Repo at Ref and input.json. The clone goes
 // into the workdir when it is empty (or already a clone, which is fetched), else into repo/ so a shared
-// persistent workdir is never overwritten. The git token is passed to the clone command only, as a
-// transient config entry; it is not stored in .git/config or the session environment.
+// persistent workdir is never overwritten. With RunSpec.GitDir the host does the git work and the sandbox clones a
+// stand-in origin (seedFromHost); otherwise the git token is passed to the clone command only, as a transient config
+// entry, and is not stored in .git/config or the session environment.
 func seed(ctx context.Context, s Session, rs RunSpec) error {
 	if rs.Repo != "" {
 		if strings.HasPrefix(rs.Repo, "-") || strings.HasPrefix(rs.Ref, "-") {
 			return fmt.Errorf("invalid repo or ref")
-		}
-		prefix := "GIT_TERMINAL_PROMPT=0 "
-		if rs.GitToken != "" && strings.HasPrefix(rs.Repo, "https://") {
-			cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + rs.GitToken))
-			prefix += "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0=" + shQuote("Authorization: Basic "+cred) + " "
-		}
-		script := `set -e
-if [ -d .git ]; then T=.; elif [ -z "$(ls -A . 2>/dev/null)" ]; then T=.; else T=repo; fi
-if [ -d "$T/.git" ]; then ` + prefix + `git -C "$T" fetch --quiet origin; else ` + prefix + `git clone --quiet -- ` + shQuote(rs.Repo) + ` "$T"; fi
-`
-		if rs.Ref != "" {
-			script += `git -C "$T" checkout --quiet ` + shQuote(rs.Ref) + " --\n"
 		}
 		repo := CleanRepo(rs.Repo)
 		title := "Cloning " + repo
@@ -42,22 +33,17 @@ if [ -d "$T/.git" ]; then ` + prefix + `git -C "$T" fetch --quiet origin; else `
 		}
 		logStep(rs.Log, title, fields)
 		start := time.Now()
-		res, err := s.Exec(ctx, script, nil, cloneTimeout)
-		logFail := func(msg string) {
-			stderr, _ := CapText(res.Stderr, LogOutputLimit)
-			logAdd(rs.Log, LogEntry{Kind: KindLifecycle, Level: LevelError, Title: "Clone failed: " + oneLine(msg), Error: msg, Stderr: stderr, Duration: time.Since(start), Fields: fields})
+		var stderr string
+		var err error
+		if rs.GitDir != "" {
+			err = seedFromHost(ctx, s, rs)
+		} else {
+			stderr, err = cloneInSandbox(ctx, s, rs)
 		}
 		if err != nil {
-			logFail(err.Error())
+			stderr, _ = CapText(stderr, LogOutputLimit)
+			logAdd(rs.Log, LogEntry{Kind: KindLifecycle, Level: LevelError, Title: "Clone failed: " + oneLine(err.Error()), Error: err.Error(), Stderr: stderr, Duration: time.Since(start), Fields: fields})
 			return fmt.Errorf("clone %s: %w", rs.Repo, err)
-		}
-		if res.ExitCode != 0 || res.TimedOut {
-			msg := strings.TrimSpace(res.Stderr)
-			if res.TimedOut {
-				msg = "timed out"
-			}
-			logFail(msg)
-			return fmt.Errorf("clone %s: %s", rs.Repo, msg)
 		}
 		logAdd(rs.Log, LogEntry{Kind: KindLifecycle, Title: "Cloned in " + time.Since(start).Round(time.Millisecond).String(), Duration: time.Since(start), Fields: fields})
 	}
@@ -68,6 +54,145 @@ if [ -d "$T/.git" ]; then ` + prefix + `git -C "$T" fetch --quiet origin; else `
 		logStep(rs.Log, fmt.Sprintf("Wrote input.json (%d bytes)", len(rs.Input)), nil)
 	}
 	return nil
+}
+
+// cloneInSandbox clones (or fetches) the repo with a git command in the sandbox. It returns the command's stderr.
+func cloneInSandbox(ctx context.Context, s Session, rs RunSpec) (string, error) {
+	prefix := "GIT_TERMINAL_PROMPT=0 "
+	if rs.GitToken != "" && strings.HasPrefix(rs.Repo, "https://") {
+		cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + rs.GitToken))
+		prefix += "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0=" + shQuote("Authorization: Basic "+cred) + " "
+	}
+	script := `set -e
+if [ -d .git ]; then T=.; elif [ -z "$(ls -A . 2>/dev/null)" ]; then T=.; else T=repo; fi
+if [ -d "$T/.git" ]; then ` + prefix + `git -C "$T" fetch --quiet origin; else ` + prefix + `git clone --quiet -- ` + shQuote(rs.Repo) + ` "$T"; fi
+`
+	if rs.Ref != "" {
+		script += `git -C "$T" checkout --quiet ` + shQuote(rs.Ref) + " --\n"
+	}
+	res, err := s.Exec(ctx, script, nil, cloneTimeout)
+	if err != nil {
+		return res.Stderr, err
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		msg := strings.TrimSpace(res.Stderr)
+		if res.TimedOut {
+			msg = "timed out"
+		}
+		return res.Stderr, errors.New(msg)
+	}
+	return res.Stderr, nil
+}
+
+// seedFromHost makes the workdir a clone of the repo whose origin is a stand-in repository in the sandbox, kept in step
+// with the host's mirror of the repo (see GitRemote). The GitHub token stays on the host.
+func seedFromHost(ctx context.Context, s Session, rs RunSpec) error {
+	g, err := newGitRemote(rs)
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// A clone, or a workdir with nothing but the hal helper directory, is the clone target; anything else gets repo/.
+	res, err := runSandbox(ctx, s, `if [ -d .git ]; then T=.; elif [ -z "$(ls -A . 2>/dev/null | grep -vx '\.hal')" ]; then T=.; else T=repo; fi
+echo "$T"
+if [ -d `+standInDir+` ]; then echo present; else echo missing; fi
+`)
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(res.Stdout)
+	if len(fields) != 2 || (fields[0] != "." && fields[0] != "repo") {
+		return fmt.Errorf("unexpected workspace probe %q", oneLine(res.Stdout))
+	}
+	target, present := fields[0], fields[1] == "present"
+	if present {
+		current, _, err := g.standInHeads(ctx, s)
+		if err != nil {
+			return err
+		}
+		want, _, err := g.converge(ctx, s, rs.Log, current, true, false)
+		if err != nil {
+			return err
+		}
+		g.known = want
+	} else if err := g.seedStandIn(ctx, s, rs.Log); err != nil {
+		return err
+	}
+	if g.defaultBranch == "" {
+		return errors.New("the repo has no default branch")
+	}
+	remote := shQuote(standInPath(s))
+	script := "T=" + shQuote(target) + "\n"
+	if target == "repo" {
+		script += "mkdir -p \"$T\"\n"
+	}
+	script += `if [ -d "$T/.git" ]; then
+  git -C "$T" remote set-url origin ` + remote + ` 2>/dev/null || git -C "$T" remote add origin ` + remote + `
+  git -C "$T" fetch -q origin
+else
+  git -C "$T" init -q
+  git -C "$T" remote add origin ` + remote + `
+  git -C "$T" fetch -q origin
+  git -C "$T" remote set-head origin -a >/dev/null
+  git -C "$T" checkout -q ` + shQuote(g.defaultBranch) + `
+fi
+`
+	if target == "." {
+		script += `mkdir -p .git/info
+grep -qxF '.hal/' .git/info/exclude 2>/dev/null || echo '.hal/' >> .git/info/exclude
+`
+	}
+	if rs.Ref != "" {
+		script += `git -C "$T" checkout --quiet ` + shQuote(rs.Ref) + " --\n"
+	}
+	if _, err := runSandbox(ctx, s, script); err != nil {
+		return err
+	}
+	g.refreshed = time.Now()
+	if a, ok := s.(gitAttacher); ok {
+		a.attachGit(g)
+	}
+	return nil
+}
+
+// seedStandIn creates the stand-in from a bundle of the whole mirror, after bringing the mirror up to date.
+func (g *GitRemote) seedStandIn(ctx context.Context, s Session, log RunLog) error {
+	file, drop, err := tempBundle()
+	if err != nil {
+		return err
+	}
+	defer drop()
+	err = func() error {
+		defer lockMirror(g.mirror)()
+		if err := g.updateMirror(ctx); err != nil {
+			return err
+		}
+		want, err := g.mirrorHeads(ctx)
+		if err != nil {
+			return err
+		}
+		if len(want) == 0 {
+			return errors.New("the repo has no branches")
+		}
+		g.known = want
+		_, err = g.mirrorGit(ctx, "bundle", "create", "--quiet", file, "HEAD", "--branches", "--tags")
+		return err
+	}()
+	if err != nil {
+		return err
+	}
+	if err := putFile(ctx, s, log, file, xferDir+"/seed.bundle"); err != nil {
+		return err
+	}
+	bundle := shQuote(path.Join(s.Workdir(), xferDir, "seed.bundle"))
+	_, err = runSandbox(ctx, s, `trap 'rm -rf `+xferDir+`' EXIT
+rm -rf `+standInDir+` `+standInDir+`.tmp
+git clone --bare --quiet `+bundle+` `+standInDir+`.tmp
+git -C `+standInDir+`.tmp remote remove origin
+mv `+standInDir+`.tmp `+standInDir+`
+`)
+	return err
 }
 
 // GitHubToken returns the token of the user's `gh` login, or "" when gh is missing or not logged in. Pass it
