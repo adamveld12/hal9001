@@ -97,6 +97,23 @@ export function useConversationMessages(id: string | null) {
   });
 }
 
+/** Turn off auto approval mode of a conversation: later tool calls ask again. */
+export function useStopAutoApprove() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.DELETE("/api/conversations/{id}/auto-approve", {
+          params: { path: { id } },
+        }),
+      ),
+    onSuccess: (c) => {
+      qc.setQueryData(qk("conversation", c.id), c);
+      void qc.invalidateQueries({ queryKey: ["conversation"] });
+    },
+  });
+}
+
 /** Continue an agent run in a chat: the result is the new chat conversation (`id` = its assist session). */
 export function useForkConversation() {
   const qc = useQueryClient();

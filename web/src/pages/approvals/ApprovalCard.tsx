@@ -17,6 +17,7 @@ import {
   detailDiffs,
   detailSummary,
   hasDetails,
+  canApproveAuto,
   inConversation,
   originText,
   reasonText,
@@ -257,6 +258,16 @@ function Actions({
         >
           Approve {hotkeys && <Kbd>a</Kbd>}
         </Button>
+        {canApproveAuto(a) && (
+          <Button
+            icon="check"
+            disabled={busy}
+            title="Approve this call and approve later calls of this conversation without asking, except sensitive ones."
+            onClick={() => onAct("approve_auto")}
+          >
+            Approve + Auto Approval Mode
+          </Button>
+        )}
         <Button
           variant="danger"
           icon="close"

@@ -3,7 +3,9 @@ import type { AssistMessage } from "../../api/assist";
 import { Icon, type IconName } from "../../components/icons";
 import { JsonView } from "../../components/JsonView";
 import { Markdown } from "../../components/Markdown";
+import { usePermissionRequests } from "../../api/runs";
 import { Badge } from "../../components/ui";
+import { autoApprovedRecord } from "./autoApproved";
 import { toolContent, toolTone } from "../runs/transcript";
 import { ToolContentView } from "../runs/TranscriptView";
 import { MessageApproval } from "../approvals/ConversationApprovals";
@@ -67,6 +69,10 @@ function ToolRow({
 }) {
   const needsApproval = message.approval_id !== null;
   const issue = parseIssueLink(call);
+  const records = usePermissionRequests(
+    needsApproval ? "" : (message.agent_run_id ?? ""),
+  );
+  const auto = autoApprovedRecord(call, records.data);
   return (
     <div className="space-y-1.5">
       {/* A call waiting for a decision opens, so the user reads what they are asked to allow. */}
@@ -86,6 +92,11 @@ function ToolRow({
           <span className="min-w-0 flex-1 truncate font-medium">
             {call.title}
           </span>
+          {auto && (
+            <span title={auto.reason ?? undefined}>
+              <Badge tone="muted">auto-approved</Badge>
+            </span>
+          )}
           <Badge tone={toolTone(call.status)}>
             {call.status.replaceAll("_", " ")}
           </Badge>

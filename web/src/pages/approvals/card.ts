@@ -30,10 +30,12 @@ export function cardActions(a: Approval): CardActions {
   };
 }
 
-export type DecideAction = "approve" | "deny" | "deny_stop";
+export type DecideAction = "approve" | "approve_auto" | "deny" | "deny_stop";
 
 export interface DecisionInput {
   action: "approve" | "deny";
+  /** `tool_call` approvals, approve only: also turn on auto approval mode for the conversation. */
+  autoApprove?: boolean;
   /** Steering text: sent with a denial only. */
   comment?: string;
   cancelRun?: boolean;
@@ -51,6 +53,8 @@ export function decisionFor(
 ): DecisionInput | null {
   const offered = cardActions(a);
   if (action === "approve") return offered.approve ? { action } : null;
+  if (action === "approve_auto")
+    return canApproveAuto(a) ? { action: "approve", autoApprove: true } : null;
   if (action === "deny_stop" && !offered.denyStop) return null;
   if (!offered.deny) return null;
   const text = offered.steering ? steering.trim() : "";
@@ -154,4 +158,11 @@ export function unlinkedApprovals(
   linkedIds: ReadonlySet<string>,
 ): Approval[] {
   return items.filter((a) => !linkedIds.has(a.id));
+}
+
+/** Approve + Auto Approval Mode: offered for a pending tool call of a conversation. */
+export function canApproveAuto(a: Approval): boolean {
+  return (
+    a.status === "pending" && a.type === "tool_call" && a.conversation !== null
+  );
 }

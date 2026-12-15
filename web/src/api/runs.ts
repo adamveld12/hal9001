@@ -113,6 +113,7 @@ export function usePermissionRequests(agentRunId: string) {
         }),
       ),
     select: (list) => list.items,
+    enabled: agentRunId !== "",
   });
 }
 

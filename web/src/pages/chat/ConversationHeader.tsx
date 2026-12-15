@@ -4,7 +4,8 @@ import type {
   ConversationDetail,
   ConversationStatus,
 } from "../../api/conversations";
-import { Badge } from "../../components/ui";
+import { useStopAutoApprove } from "../../api/conversations";
+import { Badge, Button } from "../../components/ui";
 import { chatPath } from "./path";
 import { ConversationStatusPill } from "./StatusPill";
 import { conversationLinks, sourceLabel } from "./status";
@@ -30,6 +31,7 @@ export function ConversationHeader({
 }) {
   const { search } = useLocation();
   const links = conversationLinks(c);
+  const stopAuto = useStopAutoApprove();
   return (
     <header className="space-y-2 border-b border-line px-4 py-3">
       <div className="flex items-center gap-2">
@@ -42,6 +44,21 @@ export function ConversationHeader({
         <h2 className="m-0 min-w-0 flex-1 truncate text-sm font-semibold">
           {c.title}
         </h2>
+        {c.auto_approve && (
+          <span title="Tool calls of this conversation are approved without asking, except sensitive ones.">
+            <Badge tone="warn">Auto mode on</Badge>
+          </span>
+        )}
+        {c.auto_approve && (
+          <Button
+            variant="danger"
+            icon="stop"
+            disabled={stopAuto.isPending}
+            onClick={() => stopAuto.mutate(c.id)}
+          >
+            Stop auto mode
+          </Button>
+        )}
         <ConversationStatusPill status={status} />
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
