@@ -156,6 +156,11 @@ curl -sS -X POST -H "$H" "$API/approvals/$AID/approve" -d '{"comment": "Go ahead
 # tool call or request_approval hands it to the agent, a denied proposal is revised with it.
 # A tool_call approval: .../approve allows the call, .../deny rejects it and the agent continues,
 # .../deny with {"cancel_run": true} ends the run.
+# .../approve with {"auto_approve": true} also turns on auto approval mode for the call's conversation: its later
+# tool calls are approved without asking, except sensitive ones (operator tools, fs_write to paths outside the
+# workdir, with .., dotfiles or secret-looking names, custom tools set to approve: always). GET
+# "$API/conversations/<id>" shows auto_approve; DELETE "$API/conversations/<id>/auto-approve" turns it off. It is
+# kept in memory, so a daemon restart turns it off.
 # Every approval has a title, a description, details (command, fields, diffs), an origin and, when an agent run
 # raised it, a conversation link: GET "$API/approvals?conversation_id=<chat session or agent run id>" lists the
 # approvals of one conversation.

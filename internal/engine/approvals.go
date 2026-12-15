@@ -127,6 +127,9 @@ func (e *Engine) DecideApproval(ctx context.Context, approvalID string, d core.A
 	if ap.Status != store.ApprovalPending {
 		return nil, fmt.Errorf("%w: approval %s is already %s", core.ErrInvalidState, approvalID, ap.Status)
 	}
+	if err := checkAutoApprove(ap, d); err != nil {
+		return nil, err
+	}
 	d.Comment = strings.TrimSpace(d.Comment) // the steering counter counts denials with a non-empty comment
 	dec := store.ApprovalDecision{Status: store.ApprovalDenied, Comment: d.Comment, DecidedBy: d.Principal}
 	if d.Approve {
@@ -197,6 +200,9 @@ func (e *Engine) DecideApproval(ctx context.Context, approvalID string, d core.A
 		decided, err := e.st.DecideApproval(ctx, ap.ID, dec)
 		if err != nil {
 			return nil, mapDecideErr(approvalID, err)
+		}
+		if d.AutoApprove && ap.ConversationID != "" {
+			e.SetAutoApprove(ap.ConversationID, true)
 		}
 		ch <- agent.ToolDecision{Verdict: verdict, Comment: d.Comment, Held: ap.Held()}
 		return decided, nil

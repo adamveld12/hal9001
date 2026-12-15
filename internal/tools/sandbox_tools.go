@@ -264,6 +264,7 @@ func (s *sandboxTools) toolList() []Tool {
 				"Paths outside the workdir are rejected. May need the user's approval, which shows the diff of the real result.",
 			InputSchema: writeSchema(),
 			Policy:      s.writePolicy,
+			Sensitive:   sensitiveWrite,
 			Describe:    s.describeWrite,
 			Run:         s.write,
 		},
@@ -294,9 +295,11 @@ func (s *sandboxTools) toolList() []Tool {
 				"stdin":           str("Optional text sent to the command's standard input."),
 				"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "description": "Kill the command after this many seconds (default: the sandbox's command timeout)."},
 			}),
-			Policy:   s.shellPolicy,
-			Describe: s.describeShell,
-			Run:      s.shell,
+			Policy: s.shellPolicy,
+			// The user chose to auto-approve every command the sandbox policy sends for approval.
+			Sensitive: func(json.RawMessage) string { return "" },
+			Describe:  s.describeShell,
+			Run:       s.shell,
 		},
 	}
 }

@@ -305,6 +305,7 @@ func restTool(name, desc string, schema map[string]any, need func(a map[string]a
 	}
 	return operatorTool{NeedsApproval: need != nil, Tool: Tool{
 		Name: name, Description: desc, InputSchema: schema,
+		Sensitive: func(json.RawMessage) string { return "operator tools change hal itself" },
 		Policy: func(raw json.RawMessage) (Verdict, string) {
 			a, err := parse(raw)
 			if err == nil {

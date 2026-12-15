@@ -595,9 +595,22 @@ func (s *Server) approveApproval(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Comment string                     `json:"comment"`
 		Edits   map[string]json.RawMessage `json:"edits"`
+		// AutoApprove also turns on auto approval mode for the approval's conversation (tool_call only).
+		AutoApprove bool `json:"auto_approve"`
 	}
 	if !decodeJSON(w, r, &req, true) {
 		return
+	}
+	if req.AutoApprove {
+		a, err := s.opts.Store.GetApproval(r.Context(), r.PathValue("id"))
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		if a.Type != store.ApprovalToolCall {
+			fieldProblem(w, "auto_approve", "auto_approve applies to tool_call approvals only")
+			return
+		}
 	}
 	if len(req.Edits) > 0 {
 		a, err := s.opts.Store.GetApproval(r.Context(), r.PathValue("id"))
@@ -623,7 +636,7 @@ func (s *Server) approveApproval(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.decideApproval(w, r, core.ApprovalDecision{Approve: true, Comment: req.Comment, Edits: req.Edits})
+	s.decideApproval(w, r, core.ApprovalDecision{Approve: true, Comment: req.Comment, Edits: req.Edits, AutoApprove: req.AutoApprove})
 }
 
 func (s *Server) denyApproval(w http.ResponseWriter, r *http.Request) {

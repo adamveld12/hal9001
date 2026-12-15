@@ -44,6 +44,10 @@ type ApprovalRequest struct {
 	// (Tool.Describe); Description is never empty.
 	Title, Description, Command string
 	Fields                      []ApprovalField
+	// Sensitive marks a call the user must always decide, even when the conversation is in auto approval mode;
+	// SensitiveReason says why (see Classify).
+	Sensitive       bool
+	SensitiveReason string
 }
 
 // Decision is the host's answer to an ApprovalRequest.
@@ -55,6 +59,8 @@ type Decision struct {
 	Comment string
 	// Cancelled reports that the approver also stopped the run (the host has cancelled it).
 	Cancelled bool
+	// Auto reports that the host allowed the call on its own because the conversation is in auto approval mode.
+	Auto bool
 	// Held reports that the conversation reached its steering limit: the approval was held and offered no steering.
 	Held bool
 	// RecordID identifies the trace record the host made for the call; it is passed back to Host.Finish.
@@ -503,9 +509,11 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 			return Result{}, fmt.Errorf("tool %s needs approval but no agent run is active", name)
 		}
 		text := DescribeCall(t, args, why)
+		sensitive, sensitiveWhy := Classify(t, args)
 		d, err := s.h.opt.Host.Approve(ctx, ApprovalRequest{
 			RunID: info.AgentRunID, NodeRunID: info.NodeRunID, Tool: name, Args: args, Reason: why, Timeout: s.spec.ApprovalTimeout,
 			Title: text.Title, Description: text.Description, Command: text.Command, Fields: text.Fields,
+			Sensitive: sensitive, SensitiveReason: sensitiveWhy,
 		})
 		if err != nil {
 			blocked(t, Blocked{Tool: name, Args: args, By: BlockedError, Reason: err.Error()})
@@ -522,6 +530,9 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 			return Result{}, &DeniedError{Tool: name, Expired: d.Expired, Cancelled: d.Cancelled, Held: d.Held, Comment: d.Comment}
 		}
 		approvedBy = "approved by user"
+		if d.Auto {
+			approvedBy = "auto-approved (auto mode)"
+		}
 		if d.Comment != "" {
 			approvedBy += ": " + d.Comment
 		}

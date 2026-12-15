@@ -2579,6 +2579,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/conversations/{id}/auto-approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description An assist session id or an agent run id of a flow node. */
+        id: components["parameters"]["ConversationId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Turn off auto approval mode of a conversation
+     * @description Later tool call approvals of the conversation ask again. Idempotent: 200 whether or not the mode was on. The
+     *     mode is turned on by `auto_approve` on `POST /api/approvals/{id}/approve`. Calls already approved keep running.
+     */
+    delete: operations["stopConversationAutoApprove"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/conversations/{id}/messages": {
     parameters: {
       query?: never;
@@ -6041,6 +6065,11 @@ export interface components {
       edits?: {
         [key: string]: unknown;
       };
+      /**
+       * @description `tool_call` only: also turn on auto approval mode for the approval's conversation (`Conversation.auto_approve`). Later tool call approvals of that conversation are approved without asking, except sensitive ones: operator tool calls, fs_write of a path outside the workdir, with `..`, a dotfile or dotdir component (`.git/`, `.env`) or a secret-looking name (`*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*secret*`), custom tools set to `approve: always`, and tools hal does not recognize. 422 on any other approval type.
+       * @default false
+       */
+      auto_approve?: boolean;
     };
     DenyRequest: {
       /** @description Additional steering. The agent gets it verbatim: a denied tool call or `request_approval` returns `Denied by the user: "<text>". Do not retry the same action unchanged; do what the user asked instead.`, a denied proposal is revised and proposed again with it, a denied node gate or Request approval node continues on port `denied` with it in `approval.comment`. */
@@ -6890,6 +6919,8 @@ export interface components {
     ConversationDetail: components["schemas"]["Conversation"] & {
       /** @description Chats forked from this conversation, newest activity first, at most 50. Empty for a chat. */
       forks: components["schemas"]["Conversation"][];
+      /** @description Whether the conversation is in auto approval mode: its tool call approvals that are not sensitive are approved without asking. Kept in memory, so a daemon restart turns it off. Turn it on with `auto_approve` on `POST /api/approvals/{id}/approve`, off with `DELETE /api/conversations/{id}/auto-approve`. */
+      auto_approve: boolean;
     };
     /**
      * @description `divider`: the "Continued from run X" line at the start of a fork. `notice`: a system notice (for example that the sandbox was recreated). Empty for every other message.
@@ -11716,6 +11747,34 @@ export interface operations {
       401: components["responses"]["Unauthorized"];
       403: components["responses"]["Forbidden"];
       404: components["responses"]["NotFound"];
+      default: components["responses"]["Error"];
+    };
+  };
+  stopConversationAutoApprove: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description An assist session id or an agent run id of a flow node. */
+        id: components["parameters"]["ConversationId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The conversation, with `auto_approve` false. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConversationDetail"];
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      415: components["responses"]["UnsupportedMediaType"];
       default: components["responses"]["Error"];
     };
   };
