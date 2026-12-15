@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.36",
-  "build": 36,
-  "commit": "e332866b7723c073c5c2c43a55d6a7666a5b8164",
-  "published_at": "2026-11-18T23:42:01Z",
+  "version": "0.1.38",
+  "build": 38,
+  "commit": "2a8e32feb81fa4422bdb033546acc5797308bd50",
+  "published_at": "2026-12-15T21:05:23Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.36/HAL9001-0.1.36.app.zip",
-  "size": 29019685,
-  "sha256": "8a9ae7af33f6725b14483025bfd0416c65a0adc07f17b5ac6e1acba7f4d00edc",
-  "signature": "EoRCWzC0Qj78sTeOMmPn1bdyG6wmXyEzIJvs5sFCa723V7tDhnJJXhdelfFbxqftkrJUBBJ6HoECJIy+pawqAA==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.36",
-  "notes": "## Changes\n\n- Reuse an open hal9001 Chrome tab for notification links (#35) (e332866)\n\nCommit: e332866b7723c073c5c2c43a55d6a7666a5b8164\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.38/HAL9001-0.1.38.app.zip",
+  "size": 29076039,
+  "sha256": "209a8547ad11e9bb50edff6caab084142dc8ca28b67bd305fc214e9a54b67875",
+  "signature": "Z2axA78PUVEqnEH2ozECd6gckOVpdOvoktwrIZ/ShDyHTBzNNCgHFWb0rpbFu1pLtcbYL8+87NqfaAZKvhp/DQ==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.38",
+  "notes": "## Changes\n\n- fix: send a JSON body when the menubar checks for updates (#39) (2a8e32f)\n- feat: stand-in git origin for remote sandboxes (#37) (957ec23)\n\nCommit: 2a8e32feb81fa4422bdb033546acc5797308bd50\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
