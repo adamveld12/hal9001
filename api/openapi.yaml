@@ -3455,6 +3455,28 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{id}/auto-approve:
+    parameters:
+      - {$ref: '#/components/parameters/ConversationId'}
+    delete:
+      operationId: stopConversationAutoApprove
+      tags: [conversations]
+      summary: Turn off auto approval mode of a conversation
+      description: |
+        Later tool call approvals of the conversation ask again. Idempotent: 200 whether or not the mode was on. The
+        mode is turned on by `auto_approve` on `POST /api/approvals/{id}/approve`. Calls already approved keep running.
+      x-hal-service: admin
+      responses:
+        '200':
+          description: The conversation, with `auto_approve` false.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        default: {$ref: '#/components/responses/Error'}
   /api/conversations/{id}/messages:
     parameters:
       - {$ref: '#/components/parameters/ConversationId'}
@@ -7332,6 +7354,7 @@ components:
       properties:
         comment: {type: string}
         edits: {type: object, description: '`request` approvals only: new values (any JSON) for paths the node declares `editable`. 422 for any other approval or path. Ignored by deny.', additionalProperties: {}}
+        auto_approve: {type: boolean, default: false, description: '`tool_call` only: also turn on auto approval mode for the approval''s conversation (`Conversation.auto_approve`). Later tool call approvals of that conversation are approved without asking, except sensitive ones: operator tool calls, fs_write of a path outside the workdir, with `..`, a dotfile or dotdir component (`.git/`, `.env`) or a secret-looking name (`*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*secret*`), custom tools set to `approve: always`, and tools hal does not recognize. 422 on any other approval type.'}
     DenyRequest:
       type: object
       additionalProperties: false
@@ -8128,9 +8151,10 @@ components:
       allOf:
         - {$ref: '#/components/schemas/Conversation'}
         - type: object
-          required: [forks]
+          required: [forks, auto_approve]
           properties:
             forks: {type: array, items: {$ref: '#/components/schemas/Conversation'}, description: 'Chats forked from this conversation, newest activity first, at most 50. Empty for a chat.'}
+            auto_approve: {type: boolean, description: 'Whether the conversation is in auto approval mode: its tool call approvals that are not sensitive are approved without asking. Kept in memory, so a daemon restart turns it off. Turn it on with `auto_approve` on `POST /api/approvals/{id}/approve`, off with `DELETE /api/conversations/{id}/auto-approve`.'}
     ConversationMessageKind:
       type: string
       description: '`divider`: the "Continued from run X" line at the start of a fork. `notice`: a system notice (for example that the sandbox was recreated). Empty for every other message.'

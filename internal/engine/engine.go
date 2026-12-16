@@ -93,6 +93,9 @@ type Engine struct {
 	waitMu  sync.Mutex
 	waiters map[string]chan agent.ToolDecision // tool_call approval id -> decision
 
+	autoMu   sync.Mutex
+	autoConv map[string]struct{} // conversations in auto approval mode; lost on restart
+
 	runtimes    *runtimes.Manager
 	ownRuntimes bool // Stop closes the manager the engine created itself
 	broker      *storeBroker

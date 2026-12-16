@@ -24,6 +24,11 @@ type Tool struct {
 	Approval func(args json.RawMessage) (needs bool, reason string)
 	// Policy, when set, is used instead of Approval and can also deny a call outright. Same rules as Approval.
 	Policy func(args json.RawMessage) (Verdict, string)
+	// Sensitive is asked only for a call that needs approval. It returns "" when the call may be approved
+	// automatically in a conversation's auto approval mode, or why the user must always be asked. A nil Sensitive
+	// means the tool is not known to be safe to auto-approve: its calls are sensitive (see Classify). It must not
+	// have side effects.
+	Sensitive func(args json.RawMessage) string
 	// Describe says, from the call's facts, what the call would do; it fills the approval's title, description,
 	// command and fields (why is the Approval's or Policy's reason). Every tool that can need approval sets it; nil
 	// gives the generic text (see DescribeCall). It must not have side effects.
@@ -33,6 +38,16 @@ type Tool struct {
 	// OnBlocked, when set, is told about every call that was not run: refused by policy, denied or left unanswered by
 	// a user, or held back because the run is read-only.
 	OnBlocked func(Blocked)
+}
+
+// Classify reports whether a call of t that needs approval must always be put to the user, even in auto approval
+// mode, and why. A tool without a Sensitive func is unrecognized, so its calls are sensitive.
+func Classify(t Tool, args json.RawMessage) (sensitive bool, reason string) {
+	if t.Sensitive == nil {
+		return true, "hal does not know whether this tool is safe to auto-approve"
+	}
+	reason = t.Sensitive(args)
+	return reason != "", reason
 }
 
 // Blocked describes a call that was not run.

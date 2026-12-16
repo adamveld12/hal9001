@@ -131,6 +131,9 @@ type ApprovalDecision struct {
 	Edits map[string]json.RawMessage
 	// CancelRun applies to tool_call approvals: deny and cancel the agent run.
 	CancelRun bool
+	// AutoApprove applies to approving a tool_call approval: it also turns on auto approval mode for the approval's
+	// conversation.
+	AutoApprove bool
 	// Principal is the authenticated principal making the decision.
 	Principal string
 }
@@ -176,6 +179,10 @@ type Engine interface {
 	TestNode(ctx context.Context, req TestNodeRequest) (*store.FlowRun, *store.NodeRun, error)
 	// DecideApproval applies a decision and resumes/cancels the agent accordingly.
 	DecideApproval(ctx context.Context, approvalID string, d ApprovalDecision) (*store.Approval, error)
+	// AutoApprove reports whether the conversation is in auto approval mode (kept in memory; a restart turns it off).
+	AutoApprove(conversationID string) bool
+	// SetAutoApprove turns the conversation's auto approval mode on or off.
+	SetAutoApprove(conversationID string, on bool)
 	// Pause activates the kill switch; killRunning also terminates running nodes.
 	Pause(ctx context.Context, killRunning bool, principal string) (store.KillSwitch, error)
 	Resume(ctx context.Context, principal string) (store.KillSwitch, error)

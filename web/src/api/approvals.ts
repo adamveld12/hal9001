@@ -95,6 +95,8 @@ export interface Decision {
   edits?: Record<string, unknown>;
   /** `tool_call` denials only: cancel the run instead of letting the agent continue. */
   cancelRun?: boolean;
+  /** `tool_call` approvals only: also turn on auto approval mode for the conversation. */
+  autoApprove?: boolean;
 }
 
 /** True when the server refused because the approval was already decided or expired. */
@@ -132,10 +134,19 @@ export function replaceApprovalInPages(
 export function useDecideApproval() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, action, comment, cancelRun, edits }: Decision) => {
+    mutationFn: ({
+      id,
+      action,
+      comment,
+      cancelRun,
+      edits,
+      autoApprove,
+    }: Decision) => {
       const text = comment?.trim() ? { comment: comment.trim() } : {};
-      const approveBody =
-        edits && Object.keys(edits).length > 0 ? { edits } : {};
+      const approveBody = {
+        ...(edits && Object.keys(edits).length > 0 ? { edits } : {}),
+        ...(autoApprove ? { auto_approve: true } : {}),
+      };
       const params = { path: { id } };
       return action === "approve"
         ? unwrap(
@@ -164,7 +175,9 @@ export function useDecideApproval() {
         });
       }
     },
-    onSettled: (_data, _err, { id }) => {
+    onSettled: (_data, _err, { id, autoApprove }) => {
+      if (autoApprove)
+        void qc.invalidateQueries({ queryKey: ["conversation"] });
       void qc.invalidateQueries({ queryKey: ["approvals"] });
       void qc.invalidateQueries({ queryKey: qk("approval", id) });
       void qc.invalidateQueries({ queryKey: qk("status") });

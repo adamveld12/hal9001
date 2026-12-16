@@ -78,6 +78,12 @@ func customTool(opt CustomOptions, rs RunSpec, id string, ct CustomTool) Tool {
 			}
 			return false, ""
 		},
+		Sensitive: func(json.RawMessage) string {
+			if eff.Approve.Mode == spec.ToolApproveAlways {
+				return "custom tool " + id + " is set to always ask"
+			}
+			return ""
+		},
 		Describe: describeCustom(id, t.Lang, t.Script, t.Command, t.RunsInSandbox, rs.Sandbox),
 		Run: func(ctx context.Context, c Call) (Result, error) {
 			uo := UserOptions{

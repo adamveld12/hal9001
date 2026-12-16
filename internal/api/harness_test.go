@@ -91,6 +91,10 @@ func (d *engineDouble) ResumeSensor(ctx context.Context, sensorID string) (store
 	return d.resumeSensor(ctx, sensorID)
 }
 
+func (d *engineDouble) AutoApprove(string) bool { return false }
+
+func (d *engineDouble) SetAutoApprove(string, bool) {}
+
 func (d *engineDouble) Replay(ctx context.Context, eventID, flowID string, dryRun bool) (*store.FlowRun, error) {
 	if d.replay == nil {
 		return nil, errUnscripted

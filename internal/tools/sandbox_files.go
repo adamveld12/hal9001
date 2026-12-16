@@ -513,3 +513,38 @@ func writeResult(w writeRequest, p writePlan, wrote bool) string {
 	}
 	return b.String()
 }
+
+// sensitiveWrite is the Sensitive func of fs_write: a write is only auto-approved when its path is relative to the
+// workdir and names neither a dotfile or dotdir nor a secret-looking file.
+func sensitiveWrite(raw json.RawMessage) string {
+	w, err := parseWrite(raw)
+	if err != nil {
+		return "the call's arguments are not understood"
+	}
+	return sensitivePath(w.path)
+}
+
+// sensitivePath says why writing p needs the user even in auto approval mode, or "" when it does not.
+func sensitivePath(p string) string {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || (len(p) > 1 && p[1] == ':') {
+		return "path " + p + " is outside the sandbox workdir"
+	}
+	for _, c := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		switch {
+		case c == "..":
+			return "path " + p + " contains .."
+		case c == ".":
+		case strings.HasPrefix(c, "."):
+			return "path " + p + " touches the dotfile " + c
+		case secretName(strings.ToLower(c)):
+			return "path " + p + " looks like a secret: " + c
+		}
+	}
+	return ""
+}
+
+// secretName reports whether a lowercase file or directory name looks like a credential.
+func secretName(n string) bool {
+	return strings.HasSuffix(n, ".pem") || strings.HasSuffix(n, ".key") || strings.HasPrefix(n, "id_rsa") ||
+		strings.HasPrefix(n, "credentials") || strings.Contains(n, "secret")
+}

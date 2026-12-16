@@ -60,13 +60,29 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
+// conversationDetailView is a conversation with whether it is in auto approval mode.
+type conversationDetailView struct {
+	conversation.Detail
+	AutoApprove bool `json:"auto_approve"`
+}
+
 func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	d, err := s.conversations().Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	writeJSON(w, http.StatusOK, conversationDetailView{Detail: *d, AutoApprove: s.opts.Engine.AutoApprove(d.ID)})
+}
+
+func (s *Server) stopConversationAutoApprove(w http.ResponseWriter, r *http.Request) {
+	d, err := s.conversations().Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.opts.Engine.SetAutoApprove(d.ID, false)
+	writeJSON(w, http.StatusOK, conversationDetailView{Detail: *d})
 }
 
 func (s *Server) listConversationMessages(w http.ResponseWriter, r *http.Request) {

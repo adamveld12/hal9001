@@ -121,6 +121,11 @@ func (h halToolHost) Approve(ctx context.Context, req tools.ApprovalRequest) (to
 	e := h.e
 	p := h.permission(req.RunID, req.Tool, req.Args, req.Reason)
 	p.Reason, p.MatchedRule = req.Reason, "hal:approval"
+	if ok, err := h.autoApproved(ctx, req, p); err != nil {
+		return tools.Decision{}, err
+	} else if ok {
+		return tools.Decision{Allowed: true, Auto: true, RecordID: p.ID}, nil
+	}
 	decide := func(dec store.PermDecision, by store.PermDecidedBy, reason string) {
 		now := e.st.Now()
 		u := *p
