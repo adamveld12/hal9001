@@ -44,17 +44,17 @@ type remoteSession struct {
 	b64Read bool
 	closeFn func(ctx context.Context, success bool) error
 	info    SessionInfo
-	git     *GitRemote // set by seeding
+	git     *GitSet // set by seeding
 	// locks orders the file replacements (WriteFile and EditFile) of the session by path.
 	locks pathLocks
 }
 
 func (s *remoteSession) Workdir() string { return s.workdir }
 
-func (s *remoteSession) attachGit(g *GitRemote) { s.git = g }
+func (s *remoteSession) attachGit(g *GitSet) { s.git = g }
 
-// Git is the stand-in remote of the session, nil without one.
-func (s *remoteSession) Git() *GitRemote { return s.git }
+// Git is the stand-in remotes of the session, nil when it cannot have any.
+func (s *remoteSession) Git() *GitSet { return s.git }
 
 func (s *remoteSession) Describe() SessionInfo {
 	info := s.info
@@ -76,6 +76,15 @@ func (s *remoteSession) Exec(ctx context.Context, cmd string, stdin []byte, time
 	script := "cd " + shQuote(s.workdir) + " || exit 1\n"
 	if s.inlineEnv {
 		script += envExports(s.env) + "\n"
+	}
+	if s.git != nil {
+		if env := s.git.environ(s.workdir); len(env) > 0 {
+			script += "export"
+			for _, kv := range env {
+				script += " " + shQuote(kv)
+			}
+			script += "\n"
+		}
 	}
 	res, err := s.run(ctx, script+cmd, stdin, timeout, MaxOutput)
 	if err != nil {

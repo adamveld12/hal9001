@@ -255,7 +255,7 @@ func (s *loggedSession) Describe() SessionInfo {
 }
 
 // Git is the stand-in remote of the wrapped session.
-func (s *loggedSession) Git() *GitRemote { return GitOf(s.Session) }
+func (s *loggedSession) Git() *GitSet { return GitOf(s.Session) }
 
 func (s *loggedSession) Exec(ctx context.Context, cmd string, stdin []byte, timeout time.Duration) (ExecResult, error) {
 	ci := CallFrom(ctx)

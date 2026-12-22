@@ -121,6 +121,9 @@ func (s *sandboxTools) describeShell(args json.RawMessage, _ string) ApprovalTex
 	if a.TimeoutSeconds > 0 {
 		at.Fields = append(at.Fields, ApprovalField{"timeout", fmt.Sprintf("%ds", a.TimeoutSeconds)})
 	}
+	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
+		at.Fields = append(at.Fields, ApprovalField{"github repos", strings.Join(fresh, ", ")})
+	}
 	return at
 }
 

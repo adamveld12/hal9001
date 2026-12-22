@@ -84,7 +84,7 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 	if err != nil {
 		return Extension{}, fmt.Errorf("sandbox %s: %w", run.Sandbox, err)
 	}
-	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run)}
+	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run), remote: run.Sandbox != spec.SandboxLocal, seeded: seededRepo(run)}
 	return Extension{
 		Tools:     st.tools(),
 		Sandbox:   sess,
@@ -93,12 +93,13 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 }
 
 // runSpec is the sandbox.RunSpec of a run: the node's image, repo and ref, the git token and the input as input.json.
+// A remote sandbox gets the token without a repo too: the host uses it for the repos fetched on demand.
 func (p *sandboxProvider) runSpec(ctx context.Context, run RunSpec, info RunInfo, key string) sandbox.RunSpec {
 	rs := sandbox.RunSpec{RunID: key, Image: run.Image, Repo: run.Repo, Ref: run.Ref}
 	if len(info.Input) > 0 {
 		rs.Input = info.Input
 	}
-	if run.Repo != "" {
+	if run.Repo != "" || run.Sandbox != spec.SandboxLocal {
 		if p.opt.GitToken != nil {
 			rs.GitToken = p.opt.GitToken(ctx)
 		} else {
@@ -164,6 +165,77 @@ type sandboxTools struct {
 	lease bool
 	// standIn is the repo whose stand-in origin the clone has (a repo on a remote backend); empty otherwise.
 	standIn string
+	// remote marks a sandbox on a remote backend. It has no GitHub credentials: hal fetches the GitHub repositories
+	// its git commands name, after the user approved each one.
+	remote bool
+	// seeded is the node's repo (seededRepo), which needs no approval; empty without one.
+	seeded string
+	gmu    sync.Mutex
+	// granted holds the repositories the user approved and hal fetched. It outlives a conversation's sandbox.
+	granted map[string]bool
+}
+
+// seededRepo is the node's repo in the form sandbox.GitHubRepos returns; empty without one.
+func seededRepo(run RunSpec) string {
+	return sandbox.NormalizeRepo(sandbox.CleanRepo(run.Repo))
+}
+
+// ungranted returns the GitHub repositories that command names and hal would fetch, but the user has not approved
+// yet. Only a git command in a remote sandbox has any.
+func (s *sandboxTools) ungranted(command string) []string {
+	if !s.remote || !gitWord.MatchString(command) {
+		return nil
+	}
+	s.gmu.Lock()
+	defer s.gmu.Unlock()
+	var fresh []string
+	for _, repo := range sandbox.GitHubRepos(command) {
+		if repo != s.seeded && !s.granted[repo] {
+			fresh = append(fresh, repo)
+		}
+	}
+	return fresh
+}
+
+// provision gives the sandbox a stand-in for each GitHub repository that command names and it lacks, when the user
+// approved the repository earlier or approved this call. It returns a line for the agent about each repository it
+// did not fetch.
+func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Session, g *sandbox.GitSet, command string) []string {
+	var lines []string
+	for _, repo := range sandbox.GitHubRepos(command) {
+		if g.Has(repo) {
+			continue
+		}
+		s.gmu.Lock()
+		granted := repo == s.seeded || s.granted[repo]
+		s.gmu.Unlock()
+		if !granted && !strings.HasPrefix(c.Approval, "approved") {
+			lines = append(lines, "not fetched "+repo+": needs your approval")
+			continue
+		}
+		if err := g.Provision(ctx, sess, repo); err != nil {
+			lines = append(lines, "fetch "+repo+" failed: "+err.Error())
+			continue
+		}
+		s.gmu.Lock()
+		if s.granted == nil {
+			s.granted = map[string]bool{}
+		}
+		s.granted[repo] = true
+		s.gmu.Unlock()
+	}
+	return lines
+}
+
+// sensitiveShell is the Sensitive func of shell. The user chose to auto-approve every command the sandbox policy sends
+// for approval, but not that hal fetches a repository with their GitHub login.
+func (s *sandboxTools) sensitiveShell(raw json.RawMessage) string {
+	var a struct{ Command string }
+	_ = json.Unmarshal(raw, &a)
+	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
+		return "the command names repositories hal would fetch with your GitHub login: " + strings.Join(fresh, ", ")
+	}
+	return ""
 }
 
 // standInRepo names the repo the sandbox of run gets a stand-in origin for: a remote backend seeded with a repo.
@@ -307,23 +379,35 @@ func (s *sandboxTools) toolList() []Tool {
 				"stdin":           str("Optional text sent to the command's standard input."),
 				"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "description": "Kill the command after this many seconds (default: the sandbox's command timeout)."},
 			}),
-			Policy: s.shellPolicy,
-			// The user chose to auto-approve every command the sandbox policy sends for approval.
-			Sensitive: func(json.RawMessage) string { return "" },
+			Policy:    s.shellPolicy,
+			Sensitive: s.sensitiveShell,
 			Describe:  s.describeShell,
 			Run:       s.shell,
 		},
 	}
 }
 
-// standInNote is the part of the shell description about the stand-in origin.
+// standInNote is the part of the shell description about stand-in origins: the one of the node's repo, and those
+// hal creates in a remote sandbox for the repositories that commands name.
 func (s *sandboxTools) standInNote() string {
-	if s.standIn == "" {
-		return ""
+	const forwards = "after each command hal forwards branches pushed to it to GitHub (not the default branch, not tags, not branch deletions) " +
+		"and reports the outcome under `git:`."
+	var note string
+	if s.standIn != "" {
+		note = " `origin` in the clone is a stand-in for " + s.standIn + " with no GitHub credentials in the sandbox: " + forwards +
+			" `git fetch` and `git pull` see GitHub's branches; use the GitHub tools for pull requests."
 	}
-	return " `origin` in the clone is a stand-in for " + s.standIn + " with no GitHub credentials in the sandbox: after each command hal forwards " +
-		"branches pushed to it to GitHub (not the default branch, not tags, not branch deletions) and reports the outcome under `git:`. " +
-		"`git fetch` and `git pull` see GitHub's branches; use the GitHub tools for pull requests."
+	if s.remote {
+		note += " The sandbox has no GitHub credentials. To use a GitHub repository, write its full https URL in the command (for example " +
+			"`git clone https://github.com/OWNER/REPO`): the user approves each new repository, then hal fetches it and git in the sandbox reads " +
+			"and pushes it through a stand-in origin; "
+		if s.standIn != "" {
+			note += "pushes are forwarded as described above."
+		} else {
+			note += forwards
+		}
+	}
+	return note
 }
 
 func decode(raw json.RawMessage, dst any) error {
@@ -403,11 +487,14 @@ func (s *sandboxTools) shellPolicy(raw json.RawMessage) (Verdict, string) {
 		return VerdictAllow, ""
 	}
 	d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": a.Command})
-	switch d.Action {
-	case "deny":
+	if d.Action == "deny" {
 		return VerdictDeny, fmt.Sprintf("shell command is denied by the %s sandbox policy: %s", s.name, d.Reason)
-	case "approve":
-	default:
+	}
+	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
+		return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command that names %s; hal will fetch it with your GitHub login and copy it into the sandbox (%s):\n\n%s",
+			s.name, strings.Join(fresh, ", "), d.Reason, a.Command)
+	}
+	if d.Action != "approve" {
 		return VerdictAllow, d.Reason
 	}
 	return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command (%s):\n\n%s", s.name, d.Reason, a.Command)
@@ -437,6 +524,7 @@ func (s *sandboxTools) shell(ctx context.Context, c Call) (Result, error) {
 	g := sandbox.GitOf(sess)
 	var gitLines []string
 	if g != nil && gitWord.MatchString(a.Command) {
+		gitLines = s.provision(ctx, c, sess, g, a.Command)
 		if err := g.Refresh(ctx, sess); err != nil {
 			gitLines = append(gitLines, "refresh failed: "+err.Error())
 		}

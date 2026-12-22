@@ -86,13 +86,13 @@ type localSession struct {
 	timeout time.Duration
 	env     map[string]string
 	info    SessionInfo
-	git     *GitRemote // set by seeding
+	git     *GitSet // set by seeding
 }
 
-func (s *localSession) attachGit(g *GitRemote) { s.git = g }
+func (s *localSession) attachGit(g *GitSet) { s.git = g }
 
-// Git is the stand-in remote of the session, nil without one.
-func (s *localSession) Git() *GitRemote { return s.git }
+// Git is the stand-in remotes of the session, nil when it cannot have any.
+func (s *localSession) Git() *GitSet { return s.git }
 
 func (s *localSession) Workdir() string { return s.dir }
 
@@ -107,6 +107,9 @@ func (s *localSession) Exec(ctx context.Context, cmd string, stdin []byte, timeo
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd) //nolint:gosec // running the agent's command is the purpose of a sandbox
 	c.Dir = s.dir
 	c.Env = append(os.Environ(), envList(s.env)...)
+	if s.git != nil {
+		c.Env = append(c.Env, s.git.environ(s.dir)...)
+	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	c.WaitDelay = 2 * time.Second
