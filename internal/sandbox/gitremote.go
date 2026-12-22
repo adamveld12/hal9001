@@ -57,8 +57,10 @@ type GitSet struct {
 	dir, token, runID string                       // RunSpec.GitDir, GitToken, RunID
 	tokenSource       func(context.Context) string // RunSpec.GitTokenSource; nil once it was asked
 	provMu            sync.Mutex                   // serializes Provision, guards token and tokenSource
-	mu                sync.Mutex                   // guards remotes; never held while running a command
+	mu                sync.Mutex                   // guards remotes and leftovers; never held while running a command
 	remotes           []*GitRemote
+	// leftovers are the GitHub repos with a stand-in in the workdir from an earlier session (findLeftovers).
+	leftovers []string
 }
 
 func newGitSet(rs RunSpec) *GitSet {
@@ -75,6 +77,46 @@ func (gs *GitSet) add(g *GitRemote) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
 	gs.remotes = append(gs.remotes, g)
+}
+
+// leftoverDir holds the stand-ins of the GitHub repos added with Provision.
+const leftoverDir = ".hal/origins/https_/github.com/"
+
+// findLeftovers records the GitHub repos that have a stand-in in the workdir. A stand-in is no proof that the user
+// approved the repo (the sandbox can write under .hal/), so they are only names to ask about. The listing is sandbox
+// output: only what GitHubRepos reads back unchanged is kept. A failed listing finds nothing.
+func (gs *GitSet) findLeftovers(ctx context.Context, s Session) {
+	res, err := runSandbox(ctx, s, "ls -d "+leftoverDir+"*/*.git 2>/dev/null || true\n")
+	if err != nil {
+		return
+	}
+	var repos []string
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
+		name, listed := strings.CutPrefix(line, leftoverDir)
+		name, bare := strings.CutSuffix(name, ".git")
+		repo := "https://github.com/" + name
+		if listed && bare && slices.Equal(GitHubRepos(repo), []string{repo}) {
+			repos = append(repos, repo)
+		}
+	}
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.leftovers = repos
+}
+
+// Leftovers returns the repos of the leftover stand-ins that the session has no remote for.
+func (gs *GitSet) Leftovers() []string {
+	gs.mu.Lock()
+	repos := slices.Clone(gs.leftovers)
+	gs.mu.Unlock()
+	return slices.DeleteFunc(repos, gs.Has)
+}
+
+// ForgetLeftovers drops the leftover repos, once the user has decided about them.
+func (gs *GitSet) ForgetLeftovers() {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.leftovers = nil
 }
 
 // NormalizeRepo is the form of a repo URL or path that two spellings of the same repo share: without trailing

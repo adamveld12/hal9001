@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,28 @@ func TestStandInSeedingKeepsPersistentClone(t *testing.T) {
 	}
 	if got := sh(t, second, "git -C .hal/origin.git for-each-ref --format='%(refname)' refs/heads"); got != "refs/heads/main" {
 		t.Errorf("stand-in branches = %q, the unsynced leftover of the earlier run must be dropped", got)
+	}
+}
+
+func TestPersistentWorkdirListsLeftoverStandIns(t *testing.T) {
+	b, root := newLocal(t, spec.LifecyclePersistent, Env{})
+	// What an earlier session, or the agent, left under .hal/: one real stand-in name and two that name no repo. The
+	// same under the workdir a per-run session gets.
+	for _, dir := range []string{root, filepath.Join(root, "runs", "r2")} {
+		for _, name := range []string{"o/r.git", "o/r.git.git", "o/a b.git"} {
+			if err := os.MkdirAll(filepath.Join(dir, ".hal/origins/https_/github.com", name), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gitDir := t.TempDir()
+	persistent := prepare(t, b, gitDir, RunSpec{RunID: "r1", Lifecycle: spec.LifecyclePersistent})
+	if got, want := GitOf(persistent).Leftovers(), []string{"https://github.com/o/r"}; !slices.Equal(got, want) {
+		t.Errorf("leftovers = %q, want %q", got, want)
+	}
+	perRun := prepare(t, b, gitDir, RunSpec{RunID: "r2", Lifecycle: spec.LifecyclePerRun})
+	if got := GitOf(perRun).Leftovers(); len(got) != 0 {
+		t.Errorf("per-run leftovers = %q, want none", got)
 	}
 }
 

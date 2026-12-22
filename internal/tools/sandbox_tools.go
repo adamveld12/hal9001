@@ -196,16 +196,39 @@ func seededRepo(run RunSpec) string {
 	return sandbox.NormalizeRepo(sandbox.CleanRepo(run.Repo))
 }
 
-// ungranted returns the GitHub repositories that command names and hal would fetch, but the user has not approved
-// yet. Only a git command in a remote sandbox has any.
+// gitSet is the stand-in remotes of the sandbox the tools have now, without creating one; nil when there are none.
+func (s *sandboxTools) gitSet() *sandbox.GitSet {
+	if l, ok := s.sess.(*lease); ok {
+		return sandbox.GitOf(l.current())
+	}
+	return sandbox.GitOf(s.sess)
+}
+
+// repos returns the GitHub repositories a git command has hal fetch: those it names and, in a remote sandbox, those
+// with a leftover stand-in in g, whose clones work only through one. g may be nil.
+func (s *sandboxTools) repos(command string, g *sandbox.GitSet) []string {
+	repos := sandbox.GitHubRepos(command)
+	if s.remote && g != nil {
+		for _, repo := range g.Leftovers() {
+			if !slices.Contains(repos, repo) {
+				repos = append(repos, repo)
+			}
+		}
+	}
+	return repos
+}
+
+// ungranted returns the GitHub repositories hal would fetch for command (repos), but the user has not approved yet.
+// Only a git command in a remote sandbox has any.
 func (s *sandboxTools) ungranted(command string) []string {
 	if !s.remote || !gitWord.MatchString(command) {
 		return nil
 	}
+	repos := s.repos(command, s.gitSet())
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
 	var fresh []string
-	for _, repo := range sandbox.GitHubRepos(command) {
+	for _, repo := range repos {
 		if repo != s.seeded && !s.granted[repo] {
 			fresh = append(fresh, repo)
 		}
@@ -213,16 +236,17 @@ func (s *sandboxTools) ungranted(command string) []string {
 	return fresh
 }
 
-// provision gives the sandbox a stand-in for each GitHub repository that command names and it lacks, when the user
-// approved the repository earlier or approved this call, which grants the repositories it names. It returns a line
-// for the agent about each repository it did not fetch.
+// provision gives the sandbox a stand-in for each GitHub repository of command (repos) that it lacks, when the user
+// approved the repository earlier or approved this call, which grants them. It returns a line for the agent about
+// each repository it did not fetch.
 func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Session, g *sandbox.GitSet, command string) []string {
 	if !s.remote {
 		return nil
 	}
 	approved := strings.HasPrefix(c.Approval, "approved")
 	var lines []string
-	for _, repo := range sandbox.GitHubRepos(command) {
+	decided := true
+	for _, repo := range s.repos(command, g) {
 		s.gmu.Lock()
 		granted := repo == s.seeded || s.granted[repo]
 		if !granted && approved {
@@ -235,12 +259,17 @@ func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Sessi
 		switch {
 		case g.Has(repo):
 		case !granted:
+			decided = false
 			lines = append(lines, "not fetched "+repo+": needs your approval")
 		default:
 			if err := g.Provision(ctx, sess, repo); err != nil {
 				lines = append(lines, "fetch "+repo+" failed: "+err.Error())
 			}
 		}
+	}
+	// Each leftover was approved and tried: a later command does not try a failed one again unless it names it.
+	if decided {
+		g.ForgetLeftovers()
 	}
 	return lines
 }
@@ -292,7 +321,7 @@ func (s *sandboxTools) sensitiveShell(raw json.RawMessage) string {
 		return "the command pushes to repositories hal would forward to GitHub with your GitHub login: " + strings.Join(pushes, ", ")
 	}
 	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
-		return "the command names repositories hal would fetch with your GitHub login: " + strings.Join(fresh, ", ")
+		return "hal would fetch repositories with your GitHub login: " + strings.Join(fresh, ", ")
 	}
 	return ""
 }
@@ -312,6 +341,14 @@ func annotate(ctx context.Context, c Call) context.Context {
 
 // blocked logs a call that was not run.
 func (s *sandboxTools) blocked(b Blocked) {
+	var a struct{ Command, Path string }
+	_ = json.Unmarshal(b.Args, &a)
+	// A user who denied a git command was asked about the leftovers too: do not ask again with every later one.
+	if b.By == BlockedUser && gitWord.MatchString(a.Command) {
+		if g := s.gitSet(); g != nil {
+			g.ForgetLeftovers()
+		}
+	}
 	lg := s.log
 	if s.logFn != nil {
 		lg = s.logFn()
@@ -319,8 +356,6 @@ func (s *sandboxTools) blocked(b Blocked) {
 	if lg == nil {
 		return
 	}
-	var a struct{ Command, Path string }
-	_ = json.Unmarshal(b.Args, &a)
 	what := firstLine(a.Command)
 	if what == "" {
 		what = a.Path
@@ -553,7 +588,14 @@ func (s *sandboxTools) shellPolicy(raw json.RawMessage) (Verdict, string) {
 	var facts []string
 	fresh, pushes := s.ungranted(a.Command), s.ungrantedPush(a.Command)
 	if len(fresh) > 0 {
-		facts = append(facts, "names "+strings.Join(fresh, ", ")+"; hal will fetch it with your GitHub login and copy it into the sandbox")
+		fact := "has hal fetch " + strings.Join(fresh, ", ") + " with your GitHub login and copy it into the sandbox"
+		if g := s.gitSet(); g != nil {
+			left := slices.DeleteFunc(g.Leftovers(), func(repo string) bool { return !slices.Contains(fresh, repo) })
+			if len(left) > 0 {
+				fact += "; the workdir has clones of " + strings.Join(left, ", ") + " from an earlier session, which hal will fetch again"
+			}
+		}
+		facts = append(facts, fact)
 	}
 	if len(pushes) > 0 {
 		facts = append(facts, "pushes to "+strings.Join(pushes, ", ")+"; hal will forward the branches the sandbox pushes to it to GitHub "+

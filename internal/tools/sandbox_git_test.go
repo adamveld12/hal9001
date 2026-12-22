@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -229,6 +230,48 @@ func TestPushingAFetchedRepoNeedsItsOwnApproval(t *testing.T) {
 	}
 	if err := st.allowPush(auto, other)(other); err == nil {
 		t.Error("the grant covered a push to another repo")
+	}
+}
+
+func TestShellAsksAgainForLeftoverClones(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs git")
+	}
+	cfg := spec.DefaultSandbox(spec.SandboxLocal)
+	cfg.Enabled, cfg.Root, cfg.Lifecycle = true, t.TempDir(), spec.LifecyclePersistent
+	cfg.Approval = spec.ApprovalAuto
+	if err := os.MkdirAll(filepath.Join(cfg.Root, ".hal/origins/https_/github.com/o/r.git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	b, err := sandbox.New(spec.SandboxLocal, cfg, sandbox.Env{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := b.Prepare(context.Background(), sandbox.RunSpec{RunID: "r1", Lifecycle: cfg.Lifecycle, GitDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := sandbox.NewPolicy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sandboxTools{name: "ssh", sess: sess, policy: policy, remote: true}
+	const repo = "https://github.com/o/r"
+	const fetch = "git -C c fetch"
+	args, _ := json.Marshal(map[string]string{"command": fetch})
+
+	// The command names no repo, but the clone it fetches in works only through the stand-in.
+	if v, text := st.shellPolicy(args); v != VerdictApprove || !strings.Contains(text, "clones of "+repo+" from an earlier session") {
+		t.Fatalf("policy = %v %q, want an approval that names the leftover repo", v, text)
+	}
+	out := runShell(t, st, "auto: policy", fetch)
+	if !strings.Contains(out, "git:\nnot fetched "+repo+": needs your approval") {
+		t.Fatalf("result:\n%s", out)
+	}
+
+	st.blocked(Blocked{Tool: "shell", Args: args, By: BlockedUser})
+	if v, _ := st.shellPolicy(args); v != VerdictAllow {
+		t.Errorf("policy after the user denied = %v, want allow", v)
 	}
 }
 

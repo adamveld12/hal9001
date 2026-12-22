@@ -71,6 +71,13 @@ func (p *sandboxProvider) provideLease(ctx context.Context, run RunSpec, policy 
 	}, nil
 }
 
+// current is the sandbox the lease holds now, or nil; unlike session it neither creates one nor takes one back.
+func (l *lease) current() sandbox.Session {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cur
+}
+
 func (l *lease) currentLog() sandbox.RunLog {
 	l.mu.Lock()
 	defer l.mu.Unlock()
