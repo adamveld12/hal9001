@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.42",
-  "build": 42,
-  "commit": "609ba6b15e17b9b5f11637f6d7af4a9b5f5f0cd5",
-  "published_at": "2026-12-22T23:38:36Z",
+  "version": "0.1.43",
+  "build": 43,
+  "commit": "b1018ddae5e55be2333b1487cfc5d1f526c7eb11",
+  "published_at": "2026-12-22T23:41:14Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.42/HAL9001-0.1.42.app.zip",
-  "size": 29107893,
-  "sha256": "3b6d5ccab8a139800c90c7d7f1d7003783a2fe779d54a24a87ad225d413a70e9",
-  "signature": "kl4LMNkZjK8u4jHVt8Ezq+3GdFpCR2zT7RUjqleqikt3FKEYn0o6fFAgraZXLmFY9HjdO7ZgK28zZleSJN80Aw==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.42",
-  "notes": "## Changes\n\n- fix: look up the GitHub token for on-demand repos only when one is fetched (609ba6b)\n- fix: rewrite git URLs to stand-ins only for the shell tool's commands (8001d15)\n\nCommit: 609ba6b15e17b9b5f11637f6d7af4a9b5f5f0cd5\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.43/HAL9001-0.1.43.app.zip",
+  "size": 29108380,
+  "sha256": "613172d12e412fbc6943d90e09e9f092bd44ca19daee267efe26165b39f9ba04",
+  "signature": "Dz78g+YEwcAdnc8+Kql8DqY524UzofjNQqzJc/fB51jCo0gzT5PVLjI5p69QtSSFZr08PuOBqQK5Y3SXyY/fCA==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.43",
+  "notes": "## Changes\n\n- feat: add github_repos sandbox option to turn off on-demand repos (b1018dd)\n\nCommit: b1018ddae5e55be2333b1487cfc5d1f526c7eb11\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
