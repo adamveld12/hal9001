@@ -194,6 +194,44 @@ func TestGitHubReposOffLeavesGitCommandsAlone(t *testing.T) {
 	}
 }
 
+func TestPushingAFetchedRepoNeedsItsOwnApproval(t *testing.T) {
+	cfg := spec.DefaultSandbox(spec.SandboxLocal)
+	cfg.Approval = spec.ApprovalAuto
+	policy, err := sandbox.NewPolicy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const repo = "https://github.com/o/r"
+	const push = "git push " + repo + " feature"
+	const other = "git push https://github.com/o/other feature"
+	// The user approved fetching the repo, which does not cover pushes.
+	st := &sandboxTools{name: "docker", policy: policy, remote: true, granted: map[string]bool{repo: true}}
+	auto, approved := Call{Approval: "auto: policy"}, Call{Approval: "approved by user"}
+	raw, _ := json.Marshal(map[string]string{"command": push})
+
+	if err := st.allowPush(auto, push)(push); err == nil || !strings.Contains(err.Error(), "`"+push+"`") {
+		t.Fatalf("unapproved push: err = %v, want a refusal that names the command to run", err)
+	}
+	if v, text := st.shellPolicy(raw); v != VerdictApprove || !strings.Contains(text, repo) {
+		t.Errorf("policy = %v %q, want an approval that names the repo", v, text)
+	}
+	if st.sensitiveShell(raw) == "" {
+		t.Error("the first push is not sensitive: auto approval mode would not ask")
+	}
+	if err := st.allowPush(approved, push)(push); err != nil {
+		t.Fatalf("approved push: %v", err)
+	}
+	if err := st.allowPush(auto, "cd c && git push origin feature")(push); err != nil {
+		t.Errorf("later push to the approved repo: %v", err)
+	}
+	if v, _ := st.shellPolicy(raw); v != VerdictAllow {
+		t.Errorf("policy of a later push = %v, want allow", v)
+	}
+	if err := st.allowPush(auto, other)(other); err == nil {
+		t.Error("the grant covered a push to another repo")
+	}
+}
+
 func TestApprovedPushCoversOnlyTheRepoItNames(t *testing.T) {
 	cfg := spec.DefaultSandbox(spec.SandboxLocal)
 	cfg.Approval = spec.ApprovalRules

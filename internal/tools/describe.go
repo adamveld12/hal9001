@@ -124,6 +124,9 @@ func (s *sandboxTools) describeShell(args json.RawMessage, _ string) ApprovalTex
 	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
 		at.Fields = append(at.Fields, ApprovalField{"github repos", strings.Join(fresh, ", ")})
 	}
+	if pushes := s.ungrantedPush(a.Command); len(pushes) > 0 {
+		at.Fields = append(at.Fields, ApprovalField{"push to", strings.Join(pushes, ", ")})
+	}
 	return at
 }
 
