@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.39",
-  "build": 39,
-  "commit": "29455fcb1a2a507a5894b6d6c2a96d8ba2f7b80e",
-  "published_at": "2026-12-16T21:47:24Z",
+  "version": "0.1.40",
+  "build": 40,
+  "commit": "63221f69264447bb4f0bf57bf58e3a50e3299448",
+  "published_at": "2026-12-22T23:35:51Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.39/HAL9001-0.1.39.app.zip",
-  "size": 29082644,
-  "sha256": "5566704f2202e8285312df0867cbfb48d2d4f82c947da8db616f85a788c0eaad",
-  "signature": "zeP5SeESw0KQ4wfsN0CUwIjjA4EXC6HWsozUPoNhVFCHPsp19ivmqyw5n8hnNSGBXL856Vqk6U7KP53Ze6KBCg==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.39",
-  "notes": "## Changes\n\n- feat: auto approval mode for a conversation's tool calls (#38) (29455fc)\n\nCommit: 29455fcb1a2a507a5894b6d6c2a96d8ba2f7b80e\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.40/HAL9001-0.1.40.app.zip",
+  "size": 29105943,
+  "sha256": "d72f1a62f9b5b24dc8c070369e3ef26bbd6e776d99c94dab6d40968ce7cb38b7",
+  "signature": "q9KnJex477MhOIEl5zMh/sj9v7O5fQ4Vdf9E2vDDDoH1uI+ZLkbix4VRGh5uiqCmMRLbF8ONsaHNmAKJN/tZDA==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.40",
+  "notes": "## Changes\n\n- fix: tighten on-demand repo approval, push checks and git settings (63221f6)\n- feat: fetch GitHub repos on demand for remote sandboxes (5c1d425)\n\nCommit: 63221f69264447bb4f0bf57bf58e3a50e3299448\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
