@@ -220,9 +220,13 @@ mv `+g.standIn+`.tmp `+g.standIn+`
 }
 
 // GitHubToken returns the token of the user's `gh` login, or "" when gh is missing or not logged in. Pass it
-// as RunSpec.GitToken to clone private GitHub repos.
+// as RunSpec.GitToken to clone private GitHub repos. A gh that does not answer (a keychain prompt) is given up on.
 func GitHubToken(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
+	cmd.WaitDelay = time.Second // a process gh started may hold the output open after gh was killed
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

@@ -54,14 +54,15 @@ type GitRemote struct {
 
 // GitSet is the stand-in remotes of one session and what the host needs to add more.
 type GitSet struct {
-	dir, token, runID string     // RunSpec.GitDir, GitToken, RunID
-	provMu            sync.Mutex // serializes Provision
-	mu                sync.Mutex // guards remotes; never held while running a command
+	dir, token, runID string                       // RunSpec.GitDir, GitToken, RunID
+	tokenSource       func(context.Context) string // RunSpec.GitTokenSource; nil once it was asked
+	provMu            sync.Mutex                   // serializes Provision, guards token and tokenSource
+	mu                sync.Mutex                   // guards remotes; never held while running a command
 	remotes           []*GitRemote
 }
 
 func newGitSet(rs RunSpec) *GitSet {
-	return &GitSet{dir: rs.GitDir, token: rs.GitToken, runID: rs.RunID}
+	return &GitSet{dir: rs.GitDir, token: rs.GitToken, tokenSource: rs.GitTokenSource, runID: rs.RunID}
 }
 
 func (gs *GitSet) snapshot() []*GitRemote {
@@ -95,6 +96,10 @@ func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
 	defer gs.provMu.Unlock()
 	if gs.Has(repo) {
 		return nil
+	}
+	if gs.token == "" && gs.tokenSource != nil {
+		// The answer is kept for the whole session, so cancelling this one call must not decide it.
+		gs.token, gs.tokenSource = gs.tokenSource(context.WithoutCancel(ctx)), nil
 	}
 	g, err := newGitRemote(RunSpec{Repo: repo, GitDir: gs.dir, GitToken: gs.token, RunID: gs.runID}, false)
 	if err != nil {

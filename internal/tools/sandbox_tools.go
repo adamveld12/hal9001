@@ -94,18 +94,22 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 }
 
 // runSpec is the sandbox.RunSpec of a run: the node's image, repo and ref, the git token and the input as input.json.
-// A remote sandbox gets the token without a repo too: the host uses it for the repos fetched on demand.
+// A remote sandbox without a repo gets the source of the token instead: the host asks it only for a repo fetched on
+// demand.
 func (p *sandboxProvider) runSpec(ctx context.Context, run RunSpec, info RunInfo, key string) sandbox.RunSpec {
 	rs := sandbox.RunSpec{RunID: key, Image: run.Image, Repo: run.Repo, Ref: run.Ref}
 	if len(info.Input) > 0 {
 		rs.Input = info.Input
 	}
-	if run.Repo != "" || run.Sandbox != spec.SandboxLocal {
-		if p.opt.GitToken != nil {
-			rs.GitToken = p.opt.GitToken(ctx)
-		} else {
-			rs.GitToken = sandbox.GitHubToken(ctx)
-		}
+	token := p.opt.GitToken
+	if token == nil {
+		token = sandbox.GitHubToken
+	}
+	switch {
+	case run.Repo != "":
+		rs.GitToken = token(ctx)
+	case run.Sandbox != spec.SandboxLocal:
+		rs.GitTokenSource = token
 	}
 	return rs
 }

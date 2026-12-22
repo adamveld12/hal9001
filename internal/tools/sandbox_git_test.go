@@ -149,6 +149,19 @@ func TestShellAsksBeforeFetchingARepo(t *testing.T) {
 	}
 }
 
+func TestRunSpecLooksUpTheGitTokenOnlyForARepo(t *testing.T) {
+	calls := 0
+	p := &sandboxProvider{opt: SandboxOptions{GitToken: func(context.Context) string { calls++; return "tok" }}}
+	rs := p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker}, RunInfo{}, "r1")
+	if calls != 0 || rs.GitTokenSource == nil {
+		t.Errorf("without a repo: %d lookups, source set = %v; want the lookup left to the first fetch", calls, rs.GitTokenSource != nil)
+	}
+	rs = p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker, Repo: "https://github.com/o/r"}, RunInfo{}, "r1")
+	if calls != 1 || rs.GitToken != "tok" {
+		t.Errorf("with a repo: %d lookups, token %q; want the token at open", calls, rs.GitToken)
+	}
+}
+
 func TestApprovedPushCoversOnlyTheRepoItNames(t *testing.T) {
 	cfg := spec.DefaultSandbox(spec.SandboxLocal)
 	cfg.Approval = spec.ApprovalRules
