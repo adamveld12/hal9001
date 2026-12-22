@@ -12,13 +12,15 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Locations inside the sandbox workdir.
+// Locations of the node's repo inside the sandbox workdir. Repos added later get their own (newGitRemote).
 const (
 	standInDir = ".hal/origin.git"
 	xferDir    = ".hal/xfer"
@@ -36,7 +38,9 @@ type GitRemote struct {
 	// mirror is the host's bare mirror of repo, shared by every session of the repo.
 	mirror string
 	// id names this session's refs in the mirror (RunSpec.RunID).
-	id            string
+	id string
+	// standIn and xfer are the workdir-relative paths of the stand-in and of the directory bundles pass through.
+	standIn, xfer string
 	defaultBranch string
 	// known maps branch to commit: the branches of GitHub as the host last saw them, which is also what the stand-in's
 	// branches were set to. Whatever else the stand-in holds under refs/heads was pushed by the agent since.
@@ -44,28 +48,161 @@ type GitRemote struct {
 	refreshed time.Time
 }
 
-// GitHolder is implemented by sessions whose workdir has a stand-in origin.
-type GitHolder interface {
-	Git() *GitRemote
+// GitSet is the stand-in remotes of one session and what the host needs to add more.
+type GitSet struct {
+	dir, token, runID string     // RunSpec.GitDir, GitToken, RunID
+	provMu            sync.Mutex // serializes Provision
+	mu                sync.Mutex // guards remotes; never held while running a command
+	remotes           []*GitRemote
 }
 
-// GitOf returns the stand-in remote of a session, or nil when it has none (local clone, no repo).
-func GitOf(s Session) *GitRemote {
+func newGitSet(rs RunSpec) *GitSet {
+	return &GitSet{dir: rs.GitDir, token: rs.GitToken, runID: rs.RunID}
+}
+
+func (gs *GitSet) snapshot() []*GitRemote {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	return slices.Clone(gs.remotes)
+}
+
+func (gs *GitSet) add(g *GitRemote) {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.remotes = append(gs.remotes, g)
+}
+
+// NormalizeRepo is the form of a repo URL or path that two spellings of the same repo share: without trailing
+// slashes and without the .git suffix.
+func NormalizeRepo(raw string) string {
+	return strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git")
+}
+
+// Has reports whether the session has a stand-in for repo.
+func (gs *GitSet) Has(repo string) bool {
+	want := NormalizeRepo(repo)
+	return slices.ContainsFunc(gs.snapshot(), func(g *GitRemote) bool { return NormalizeRepo(g.Repo()) == want })
+}
+
+// Provision mirrors repo on the host and creates its stand-in in the sandbox, unless the session already has one.
+// From then on git in the sandbox reads and pushes repo through the stand-in (environ).
+func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
+	gs.provMu.Lock()
+	defer gs.provMu.Unlock()
+	if gs.Has(repo) {
+		return nil
+	}
+	g, err := newGitRemote(RunSpec{Repo: repo, GitDir: gs.dir, GitToken: gs.token, RunID: gs.runID}, false)
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.prepareStandIn(ctx, s, nil); err != nil {
+		return fmt.Errorf("fetch %s: %w", g.Repo(), err)
+	}
+	g.refreshed = time.Now()
+	gs.add(g)
+	return nil
+}
+
+// Refresh refreshes every remote (GitRemote.Refresh) and returns the first error.
+func (gs *GitSet) Refresh(ctx context.Context, s Session) error {
+	var first error
+	for _, g := range gs.snapshot() {
+		if err := g.Refresh(ctx, s); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Sync forwards the pushes of every remote (GitRemote.Sync) and returns the first error. With more than one remote
+// each line starts with the repo it is about.
+func (gs *GitSet) Sync(ctx context.Context, s Session, allow func(command string) error) ([]string, error) {
+	remotes := gs.snapshot()
+	var all []string
+	var first error
+	for _, g := range remotes {
+		lines, err := g.Sync(ctx, s, allow)
+		for _, line := range lines {
+			if len(remotes) > 1 {
+				line = g.Repo() + ": " + line
+			}
+			all = append(all, line)
+		}
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	return all, first
+}
+
+// environ is the environment ("K=V") that makes git in the sandbox use the stand-in wherever a command or a
+// clone's recorded URL names the repo of a remote. Git takes the longest matching insteadOf prefix, so both
+// spellings of a repo (with and without .git) reach its stand-in.
+func (gs *GitSet) environ(workdir string) []string {
+	remotes := gs.snapshot()
+	if len(remotes) == 0 {
+		return nil
+	}
+	env := make([]string, 0, 1+4*len(remotes))
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", 2*len(remotes)))
+	for i, g := range remotes {
+		p := path.Join(workdir, g.standIn)
+		base := NormalizeRepo(g.Repo())
+		env = append(env,
+			fmt.Sprintf("GIT_CONFIG_KEY_%d=url.%s.insteadOf", 2*i, p),
+			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s.git", 2*i, base),
+			fmt.Sprintf("GIT_CONFIG_KEY_%d=url.%s.insteadOf", 2*i+1, strings.TrimSuffix(p, ".git")),
+			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", 2*i+1, base),
+		)
+	}
+	return env
+}
+
+var gitHubRepoRE = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+)`)
+
+// GitHubRepos returns the GitHub repositories that command names by their https URL, each once as
+// https://github.com/<owner>/<repo>, in order of first appearance.
+func GitHubRepos(command string) []string {
+	var repos []string
+	for _, m := range gitHubRepoRE.FindAllStringSubmatch(command, -1) {
+		name := strings.TrimSuffix(m[2], ".git")
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		if repo := "https://github.com/" + m[1] + "/" + name; !slices.Contains(repos, repo) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+// GitHolder is implemented by sessions that can have stand-in origins.
+type GitHolder interface {
+	Git() *GitSet
+}
+
+// GitOf returns the stand-in remotes of a session, or nil when it cannot have any (no RunSpec.GitDir).
+func GitOf(s Session) *GitSet {
 	if h, ok := s.(GitHolder); ok {
 		return h.Git()
 	}
 	return nil
 }
 
-// gitAttacher is implemented by the sessions of the backends, which seeding gives their remote.
+// gitAttacher is implemented by the sessions of the backends, which seeding gives their remotes.
 type gitAttacher interface {
-	attachGit(*GitRemote)
+	attachGit(*GitSet)
 }
 
 // Repo is the cleaned repo name for messages (CleanRepo).
 func (g *GitRemote) Repo() string { return CleanRepo(g.repo) }
 
-func newGitRemote(rs RunSpec) (*GitRemote, error) {
+// newGitRemote returns the remote of rs.Repo. The primary remote is the node's repo, whose stand-in is the origin of
+// the workdir's clone; every other repo gets a stand-in and a transfer directory named after it.
+func newGitRemote(rs RunSpec, primary bool) (*GitRemote, error) {
 	// Only a local path and an https URL are fetched and pushed on the host: no other transport (ext::, ssh, file
 	// URLs with helpers) can run a command there.
 	if !filepath.IsAbs(rs.Repo) {
@@ -77,11 +214,16 @@ func newGitRemote(rs RunSpec) (*GitRemote, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &GitRemote{repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID}, nil
+	g := &GitRemote{repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir}
+	if !primary {
+		key, _ := repoKey(rs.Repo) // mirrorPath accepted it
+		g.standIn, g.xfer = ".hal/origins/"+key+".git", ".hal/xfer-"+strings.ReplaceAll(key, "/", "__")
+	}
+	return g, nil
 }
 
-// mirrorPath is the directory of the bare mirror of repo under dir.
-func mirrorPath(dir, repo string) (string, error) {
+// repoKey is the name of repo in paths: its cleaned form with every other character replaced.
+func repoKey(repo string) (string, error) {
 	var b strings.Builder
 	for _, r := range CleanRepo(repo) {
 		switch {
@@ -94,6 +236,15 @@ func mirrorPath(dir, repo string) (string, error) {
 	name := strings.Trim(b.String(), "/")
 	if name == "" || strings.Contains(name, "..") {
 		return "", fmt.Errorf("invalid repo %q", CleanRepo(repo))
+	}
+	return name, nil
+}
+
+// mirrorPath is the directory of the bare mirror of repo under dir.
+func mirrorPath(dir, repo string) (string, error) {
+	name, err := repoKey(repo)
+	if err != nil {
+		return "", err
 	}
 	p := filepath.Join(dir, filepath.FromSlash(name)+".git")
 	if rel, err := filepath.Rel(dir, p); err != nil || strings.HasPrefix(rel, "..") {
@@ -361,8 +512,9 @@ func runSandbox(ctx context.Context, s Session, script string) (ExecResult, erro
 }
 
 // putFile copies the host file local to the workdir-relative path remote in chunks that every backend can write
-// (the depot backend cannot write more per call), then joins the chunks in the sandbox.
-func putFile(ctx context.Context, s Session, log RunLog, local, remote string) error {
+// (the depot backend cannot write more per call), then joins the chunks in the sandbox. The chunks go through the
+// workdir-relative directory dir.
+func putFile(ctx context.Context, s Session, log RunLog, local, remote, dir string) error {
 	f, err := os.Open(local) //nolint:gosec // local is a bundle this package created
 	if err != nil {
 		return err
@@ -371,7 +523,7 @@ func putFile(ctx context.Context, s Session, log RunLog, local, remote string) e
 	if st, err := f.Stat(); err == nil {
 		logStep(log, fmt.Sprintf("Sending %s to the sandbox (%d bytes)", path.Base(remote), st.Size()), nil)
 	}
-	if _, err := runSandbox(ctx, s, "mkdir -p "+xferDir+"\nrm -f "+xferDir+"/part-*\n"); err != nil {
+	if _, err := runSandbox(ctx, s, "mkdir -p "+dir+"\nrm -f "+dir+"/part-*\n"); err != nil {
 		return err
 	}
 	buf := make([]byte, maxInlineWrite)
@@ -379,7 +531,7 @@ func putFile(ctx context.Context, s Session, log RunLog, local, remote string) e
 	for {
 		n, err := io.ReadFull(f, buf)
 		if n > 0 {
-			if werr := s.WriteFile(ctx, fmt.Sprintf("%s/part-%05d", xferDir, parts), buf[:n]); werr != nil {
+			if werr := s.WriteFile(ctx, fmt.Sprintf("%s/part-%05d", dir, parts), buf[:n]); werr != nil {
 				return werr
 			}
 			parts++
@@ -391,16 +543,16 @@ func putFile(ctx context.Context, s Session, log RunLog, local, remote string) e
 			return err
 		}
 	}
-	join := "cat " + xferDir + "/part-* > " + shQuote(remote)
+	join := "cat " + dir + "/part-* > " + shQuote(remote)
 	if parts == 0 {
 		join = ": > " + shQuote(remote)
 	}
-	_, err = runSandbox(ctx, s, join+"\nrm -f "+xferDir+"/part-*\n")
+	_, err = runSandbox(ctx, s, join+"\nrm -f "+dir+"/part-*\n")
 	return err
 }
 
 // standInPath is the absolute path of the stand-in in the sandbox.
-func standInPath(s Session) string { return path.Join(s.Workdir(), standInDir) }
+func (g *GitRemote) standInPath(s Session) string { return path.Join(s.Workdir(), g.standIn) }
 
 // converge brings the stand-in's branches to the mirror's (fetched from GitHub first when fetch is set). current maps
 // the stand-in's branches to their commits, which it is assumed to hold. With cas, a branch that moved away from current
@@ -431,20 +583,20 @@ func (g *GitRemote) applyPlan(ctx context.Context, s Session, log RunLog, p *pla
 		return nil, nil
 	}
 	var sb strings.Builder
-	sb.WriteString("trap 'rm -rf " + xferDir + "' EXIT\n")
+	sb.WriteString("trap 'rm -rf " + g.xfer + "' EXIT\n")
 	if p.bundle != "" {
-		remote := path.Join(s.Workdir(), xferDir, "in.bundle")
-		if err := putFile(ctx, s, log, p.bundle, xferDir+"/in.bundle"); err != nil {
+		remote := path.Join(s.Workdir(), g.xfer, "in.bundle")
+		if err := putFile(ctx, s, log, p.bundle, g.xfer+"/in.bundle", g.xfer); err != nil {
 			return nil, err
 		}
-		sb.WriteString("git -C " + standInDir + " bundle unbundle " + shQuote(remote) + " >/dev/null\n")
+		sb.WriteString("git -C " + g.standIn + " bundle unbundle " + shQuote(remote) + " >/dev/null\n")
 	}
 	for _, b := range p.changed {
-		sb.WriteString("git -C " + standInDir + " cat-file -e " + shQuote(p.want[b]+"^{commit}") + " || exit " + fmt.Sprint(exitMissing) + "\n")
+		sb.WriteString("git -C " + g.standIn + " cat-file -e " + shQuote(p.want[b]+"^{commit}") + " || exit " + fmt.Sprint(exitMissing) + "\n")
 	}
 	for _, b := range p.changed {
 		ref := shQuote("refs/heads/" + b)
-		cmd := "git -C " + standInDir + " update-ref " + ref + " " + p.want[b]
+		cmd := "git -C " + g.standIn + " update-ref " + ref + " " + p.want[b]
 		if cas {
 			cmd += " " + shQuote(current[b])
 		}
@@ -452,7 +604,7 @@ func (g *GitRemote) applyPlan(ctx context.Context, s Session, log RunLog, p *pla
 	}
 	for _, b := range p.deleted {
 		ref := shQuote("refs/heads/" + b)
-		cmd := "git -C " + standInDir + " update-ref -d " + ref
+		cmd := "git -C " + g.standIn + " update-ref -d " + ref
 		if cas {
 			cmd += " " + shQuote(current[b])
 		}
@@ -481,7 +633,7 @@ func skipOnFail(cmd, branch string, cas bool) string {
 
 // standInHeads lists the branches of the stand-in. Lines that are not valid are returned as bad, as they are.
 func (g *GitRemote) standInHeads(ctx context.Context, s Session) (heads map[string]string, bad []string, err error) {
-	res, err := runSandbox(ctx, s, "git -C "+standInDir+" for-each-ref --format='%(objectname) %(refname)' refs/heads\n")
+	res, err := runSandbox(ctx, s, "git -C "+g.standIn+" for-each-ref --format='%(objectname) %(refname)' refs/heads\n")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -616,7 +768,7 @@ func (g *GitRemote) Sync(ctx context.Context, s Session, allow func(command stri
 		lines = append(lines, "deleting branches on GitHub is not supported; restored "+b)
 	}
 	if len(restore) > 0 {
-		if err := restoreBranches(ctx, s, restore); err != nil {
+		if err := restoreBranches(ctx, s, g.standIn, restore); err != nil {
 			return lines, err
 		}
 	}
@@ -625,15 +777,16 @@ func (g *GitRemote) Sync(ctx context.Context, s Session, allow func(command stri
 
 func short(sha string) string { return sha[:min(7, len(sha))] }
 
-// restoreBranches sets stand-in branches back to the given commits (deleting those with an empty one).
-func restoreBranches(ctx context.Context, s Session, to map[string]string) error {
+// restoreBranches sets the branches of the stand-in at the workdir-relative dir back to the given commits (deleting
+// those with an empty one).
+func restoreBranches(ctx context.Context, s Session, dir string, to map[string]string) error {
 	var sb strings.Builder
 	for b, sha := range to {
 		ref := shQuote("refs/heads/" + b)
 		if sha == "" {
-			sb.WriteString("git -C " + standInDir + " update-ref -d " + ref + "\n")
+			sb.WriteString("git -C " + dir + " update-ref -d " + ref + "\n")
 		} else {
-			sb.WriteString("git -C " + standInDir + " update-ref " + ref + " " + shQuote(sha) + "\n")
+			sb.WriteString("git -C " + dir + " update-ref " + ref + " " + shQuote(sha) + "\n")
 		}
 	}
 	_, err := runSandbox(ctx, s, sb.String())
@@ -700,10 +853,10 @@ func (g *GitRemote) bundleFrom(ctx context.Context, s Session, b string) ([]byte
 			not.WriteString(" --not " + shQuote(sha))
 		}
 	}
-	const remote = xferDir + "/out.bundle"
+	remote := g.xfer + "/out.bundle"
 	abs := shQuote(path.Join(s.Workdir(), remote))
-	create := "mkdir -p " + xferDir + "\nrm -f " + abs + "\ngit -C " + standInDir + " bundle create --quiet " + abs + " " + shQuote("refs/heads/"+b)
-	defer func() { _, _ = runSandbox(context.WithoutCancel(ctx), s, "rm -rf "+xferDir) }()
+	create := "mkdir -p " + g.xfer + "\nrm -f " + abs + "\ngit -C " + g.standIn + " bundle create --quiet " + abs + " " + shQuote("refs/heads/"+b)
+	defer func() { _, _ = runSandbox(context.WithoutCancel(ctx), s, "rm -rf "+g.xfer) }()
 	if _, err := runSandbox(ctx, s, create+not.String()+"\n"); err != nil {
 		// The stand-in may have lost a commit it was assumed to hold: send the whole history.
 		if _, err2 := runSandbox(ctx, s, create+"\n"); err2 != nil {

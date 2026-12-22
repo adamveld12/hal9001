@@ -347,3 +347,119 @@ func TestStandInNeverSeesToken(t *testing.T) {
 		t.Fatal("recorded nothing")
 	}
 }
+
+func TestGitHubRepos(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    []string
+	}{
+		{"git clone --depth 50 --branch b https://github.com/o/r.git x", []string{"https://github.com/o/r"}},
+		{
+			"git clone https://github.com/a/one && git clone https://github.com/b/two.git && git -C one fetch https://github.com/a/one/",
+			[]string{"https://github.com/a/one", "https://github.com/b/two"},
+		},
+		{"git clone https://gitlab.com/o/r", nil},
+		{"git clone git@github.com:o/r.git", nil},
+		{"git clone https://github.com/o/..", nil},
+	} {
+		if got := GitHubRepos(tc.command); strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("GitHubRepos(%q) = %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}
+
+// asTester is git with the identity a commit in the sandbox needs.
+const asTester = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false"
+
+// newBareSandbox opens a local session without a repo that can get stand-ins.
+func newBareSandbox(t *testing.T) Session {
+	t.Helper()
+	b, _ := newLocal(t, spec.LifecyclePerRun, Env{})
+	return prepare(t, b, t.TempDir(), RunSpec{RunID: "r1"})
+}
+
+func provision(t *testing.T, s Session, repo string) {
+	t.Helper()
+	if err := GitOf(s).Provision(context.Background(), s, repo); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvisionedRepoIsUsedThroughItsStandIn(t *testing.T) {
+	gh := newGitHub(t)
+	s := newBareSandbox(t)
+	provision(t, s, gh.bare)
+	sh(t, s, "git clone -q "+gh.bare+" c && cd c && git checkout -q -b feature && "+asTester+" commit -q --allow-empty -m work && git push -q origin feature")
+	want := sh(t, s, "git -C c rev-parse HEAD")
+	if out := gitOut(t, gh.bare, "branch", "--list", "feature"); out != "" {
+		t.Fatalf("the push went to GitHub directly, not to the stand-in: %q", out)
+	}
+	lines := syncGit(t, s, allowAll)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "pushed feature to "+gh.bare+" (new branch, ") {
+		t.Fatalf("lines = %q", lines)
+	}
+	if got := gh.head(t, "feature"); got != want {
+		t.Errorf("GitHub feature = %s, want %s", got, want)
+	}
+	// The clone records the repo's own URL: a later command reaches the stand-in all the same.
+	if got := sh(t, s, "git -C c config remote.origin.url"); got != gh.bare {
+		t.Errorf("recorded origin = %q, want %q", got, gh.bare)
+	}
+	if got := sh(t, s, "git -C c remote get-url origin"); !strings.Contains(got, "/.hal/origins/") {
+		t.Errorf("origin resolves to %q, want the stand-in", got)
+	}
+	sh(t, s, "git -C c fetch -q origin")
+}
+
+func TestProvisionedReposSyncSeparately(t *testing.T) {
+	a, b := newGitHub(t), newGitHub(t)
+	s := newBareSandbox(t)
+	provision(t, s, a.bare)
+	provision(t, s, b.bare)
+	push := func(gh *gitHub, dir, branch string) {
+		sh(t, s, "git clone -q "+gh.bare+" "+dir+" && cd "+dir+" && git checkout -q -b "+branch+" && "+asTester+" commit -q --allow-empty -m work && git push -q origin "+branch)
+	}
+	push(a, "ca", "from-a")
+	push(b, "cb", "from-b")
+	lines := syncGit(t, s, allowAll)
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], a.bare+": pushed from-a to "+a.bare+" (new branch, ") ||
+		!strings.HasPrefix(lines[1], b.bare+": pushed from-b to "+b.bare+" (new branch, ") {
+		t.Fatalf("lines = %q", lines)
+	}
+	if got := gitOut(t, a.bare, "branch", "--format=%(refname:short)"); got != "from-a\nmain" {
+		t.Errorf("branches of the first repo = %q", got)
+	}
+	if got := gitOut(t, b.bare, "branch", "--format=%(refname:short)"); got != "from-b\nmain" {
+		t.Errorf("branches of the second repo = %q", got)
+	}
+}
+
+func TestProvisionedRepoNeverSeesToken(t *testing.T) {
+	noThrottle(t)
+	gh := newGitHub(t)
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phys, _ := filepath.EvalSymlinks(dir)
+	rec := &recordingSession{localSession: &localSession{dir: phys, root: root, timeout: time.Minute, env: map[string]string{}}}
+	const token = "not-a-real-token-for-test"
+	if err := seed(context.Background(), rec, RunSpec{RunID: "r1", GitToken: token, GitDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	provision(t, rec, gh.bare)
+	sh(t, rec, "git clone -q "+gh.bare+" c && cd c && git checkout -q -b feature && "+asTester+" commit -q --allow-empty -m x && git push -q origin feature")
+	if lines := syncGit(t, rec, allowAll); len(lines) != 1 {
+		t.Fatalf("lines = %q", lines)
+	}
+	if err := GitOf(rec).Refresh(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	enc := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	for _, c := range append(rec.seen, GitOf(rec).environ(phys)...) {
+		if strings.Contains(c, token) || strings.Contains(c, enc) {
+			t.Fatalf("token reached the sandbox: %q", c)
+		}
+	}
+}

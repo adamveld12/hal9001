@@ -98,3 +98,53 @@ func TestShellForwardsPushesUnderThePolicy(t *testing.T) {
 		t.Fatalf("result:\n%s", out)
 	}
 }
+
+func TestShellAsksBeforeFetchingARepo(t *testing.T) {
+	cfg := spec.DefaultSandbox(spec.SandboxLocal)
+	cfg.Enabled, cfg.Root = true, t.TempDir()
+	cfg.Approval = spec.ApprovalAuto
+	b, err := sandbox.New(spec.SandboxLocal, cfg, sandbox.Env{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := b.Prepare(context.Background(), sandbox.RunSpec{RunID: "r1", GitDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := sandbox.NewPolicy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sandboxTools{name: "docker", sess: sess, policy: policy, remote: true}
+	const repo = "https://github.com/o/r"
+	const clone = "git clone " + repo + " x"
+	args := func(command string) json.RawMessage {
+		raw, _ := json.Marshal(map[string]string{"command": command})
+		return raw
+	}
+
+	// The policy allows every command, but not that hal fetches a repo with the user's login: not in auto mode either.
+	if v, text := st.shellPolicy(args(clone)); v != VerdictApprove || !strings.Contains(text, repo) {
+		t.Fatalf("policy = %v %q, want an approval that names the repo", v, text)
+	}
+	if why := st.sensitiveShell(args(clone)); !strings.Contains(why, repo) {
+		t.Errorf("sensitive = %q, want a reason that names the repo", why)
+	}
+	if v, _ := st.shellPolicy(args("curl " + repo)); v != VerdictAllow {
+		t.Errorf("policy of a command that is not git = %v, want allow", v)
+	}
+
+	// A call that ran without the user's approval fetches nothing. (echo keeps the test off the network.)
+	out := runShell(t, st, "auto: policy", "echo "+clone)
+	if !strings.Contains(out, "git:\nnot fetched "+repo+": needs your approval") {
+		t.Fatalf("result:\n%s", out)
+	}
+	if sandbox.GitOf(sess).Has(repo) {
+		t.Fatal("the repo was fetched without approval")
+	}
+
+	st.granted = map[string]bool{repo: true}
+	if v, _ := st.shellPolicy(args(clone)); v != VerdictAllow {
+		t.Errorf("policy of an approved repo = %v, want allow", v)
+	}
+}

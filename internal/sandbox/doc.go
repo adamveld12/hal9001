@@ -62,9 +62,14 @@
 // With RunSpec.GitDir (Manager.Open sets <home>/data/git for every backend but local) the host keeps a bare mirror of
 // Repo under GitDir and the sandbox's `origin` is a bare stand-in repository at <workdir>/.hal/origin.git; the
 // agent uses ordinary git against it without credentials. The host moves commits both ways as bundles through
-// Exec, WriteFile and ReadFileRaw and runs the real fetch and push on the host with the token (GitRemote, found with
-// GitOf). Everything read from the sandbox (ref names, commit ids, bundles) is validated or checked by git, and
-// the host runs git without hooks, system or user config.
+// Exec, WriteFile and ReadFileRaw and runs the real fetch and push on the host with the token (GitRemote). Everything
+// read from the sandbox (ref names, commit ids, bundles) is validated or checked by git, and the host runs git
+// without hooks, system or user config.
+//
+// GitOf returns the session's GitSet: the remote of Repo, if any, plus one for every repo added with
+// GitSet.Provision, whose stand-in is at <workdir>/.hal/origins/<repo>.git. Every command of the session runs with
+// url.<stand-in>.insteadOf entries in GIT_CONFIG_*, so git reaches the stand-in wherever the repo's URL is used.
+// GitHubRepos finds the https://github.com URLs of a command, for the caller to provision after the user agreed.
 //
 // The invariant: after every seed, Refresh and Sync the stand-in's refs/heads/* equal GitHub's branches as the host
 // last saw them, and GitRemote holds exactly that map. Anything else under refs/heads in the stand-in was pushed by
