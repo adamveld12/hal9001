@@ -9,6 +9,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"hal9001/internal/spec"
 )
 
 // cloneTimeout bounds the seeding clone.
@@ -23,7 +25,12 @@ const cloneTimeout = 10 * time.Minute
 func seed(ctx context.Context, s Session, rs RunSpec) error {
 	if rs.GitDir != "" {
 		if a, ok := s.(gitAttacher); ok {
-			a.attachGit(newGitSet(rs))
+			gs := newGitSet(rs)
+			a.attachGit(gs)
+			// Only a persistent workdir can hold stand-ins of an earlier session.
+			if rs.Lifecycle == spec.LifecyclePersistent {
+				gs.findLeftovers(ctx, s)
+			}
 		}
 	}
 	if rs.Repo != "" {
