@@ -6547,7 +6547,7 @@ components:
       description: |
         Config of one sandbox backend (`sandboxes/<backend>.yaml`). The fields after `resources` belong to the backend
         named in their description and are ignored by the others. Credentials are not part of it (see the env endpoints).
-      required: [enabled, lifecycle, approval, approval_rules, timeout, keep_alive, resources, root, socket, images, network, org_id, image_ref, architecture, timeout_minutes, disable_tailnet, disable_depot_cache, secrets, endpoint, kubeconfig, context, namespace, service_account, host, port, user, key_file, host_key]
+      required: [enabled, lifecycle, approval, approval_rules, timeout, keep_alive, github_repos, resources, root, socket, images, network, org_id, image_ref, architecture, timeout_minutes, disable_tailnet, disable_depot_cache, secrets, endpoint, kubeconfig, context, namespace, service_account, host, port, user, key_file, host_key]
       properties:
         enabled: {type: boolean, description: 'Always true for local, which cannot be disabled (a stored false is ignored with a warning). Required fields of other backends are only checked while enabled. An enabled depot also needs DEPOT_TOKEN in its env file (422 "Depot token is required" otherwise).'}
         lifecycle: {$ref: '#/components/schemas/SandboxLifecycle'}
@@ -6555,6 +6555,7 @@ components:
         approval_rules: {$ref: '#/components/schemas/SandboxApprovalRules'}
         timeout: {$ref: '#/components/schemas/Duration', description: Default timeout of one command.}
         keep_alive: {$ref: '#/components/schemas/Duration', description: 'How long the sandbox of a run stays after the run ends, so a chat can continue in it. `0s` removes it at once. Default `1m` when the file does not set it; any non-negative duration is accepted (`0` is accepted on input).'}
+        github_repos: {type: boolean, description: 'docker, depot, kubernetes, ssh: true (the default when the file does not set it) lets hal fetch the GitHub repositories that git commands name, after the user''s approval; false leaves git commands alone.'}
         resources: {$ref: '#/components/schemas/SandboxResources'}
         root: {type: string, description: 'local, ssh: root directory (`<root>/runs/<run-id>` for per_run). local default `<home>/data/sandboxes/local`; ssh may be relative to the remote home.'}
         socket: {type: string, description: 'docker: Engine socket (`/path`, `unix:///path` or `tcp://host:port`). Default `DOCKER_HOST`, then the usual socket locations.'}

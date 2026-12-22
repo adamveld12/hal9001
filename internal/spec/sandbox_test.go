@@ -67,6 +67,9 @@ func TestSandboxKeepAlive(t *testing.T) {
 			if got := s.KeepAlive.Std(); got != tc.want {
 				t.Fatalf("keep_alive = %v, want %v", got, tc.want)
 			}
+			if !s.GitHubRepos {
+				t.Fatal("github_repos must be true when the file does not set it")
+			}
 			// A written file reads back the same, so 0 is not turned into the default.
 			b, err := MarshalSandbox(*s)
 			if err != nil {
@@ -82,7 +85,7 @@ func TestSandboxKeepAlive(t *testing.T) {
 
 func TestSandboxRoundTrip(t *testing.T) {
 	s := DefaultSandbox(SandboxDocker)
-	s.Enabled, s.Network, s.Images = true, false, []string{"alpine:3", "ubuntu:24.04"}
+	s.Enabled, s.Network, s.GitHubRepos, s.Images = true, false, false, []string{"alpine:3", "ubuntu:24.04"}
 	s.Rules.Shell = []SandboxShellRule{{Match: "^ls", Action: RuleAuto}}
 	b, err := MarshalSandbox(s)
 	if err != nil {
@@ -92,7 +95,7 @@ func TestSandboxRoundTrip(t *testing.T) {
 	if HasErrors(ds) || len(ds) > 0 {
 		t.Fatalf("diagnostics: %v", ds)
 	}
-	if got.Network || len(got.Images) != 2 || got.Rules.Shell[0].Match != "^ls" || !got.Enabled {
+	if got.Network || got.GitHubRepos || len(got.Images) != 2 || got.Rules.Shell[0].Match != "^ls" || !got.Enabled {
 		t.Fatalf("round trip lost data: %+v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,7 +152,9 @@ func TestShellAsksBeforeFetchingARepo(t *testing.T) {
 
 func TestRunSpecLooksUpTheGitTokenOnlyForARepo(t *testing.T) {
 	calls := 0
-	p := &sandboxProvider{opt: SandboxOptions{GitToken: func(context.Context) string { calls++; return "tok" }}}
+	m := sandbox.NewManager(sandbox.ManagerOptions{Home: t.TempDir()})
+	t.Cleanup(m.Close)
+	p := &sandboxProvider{m: m, opt: SandboxOptions{GitToken: func(context.Context) string { calls++; return "tok" }}}
 	rs := p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker}, RunInfo{}, "r1")
 	if calls != 0 || rs.GitTokenSource == nil {
 		t.Errorf("without a repo: %d lookups, source set = %v; want the lookup left to the first fetch", calls, rs.GitTokenSource != nil)
@@ -159,6 +162,35 @@ func TestRunSpecLooksUpTheGitTokenOnlyForARepo(t *testing.T) {
 	rs = p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker, Repo: "https://github.com/o/r"}, RunInfo{}, "r1")
 	if calls != 1 || rs.GitToken != "tok" {
 		t.Errorf("with a repo: %d lookups, token %q; want the token at open", calls, rs.GitToken)
+	}
+}
+
+func TestGitHubReposOffLeavesGitCommandsAlone(t *testing.T) {
+	const clone = "git clone https://github.com/o/r x"
+	for line, want := range map[string]Verdict{"": VerdictApprove, "github_repos: false\n": VerdictAllow} {
+		home := t.TempDir()
+		cfg := []byte("enabled: true\napproval: auto\n" + line)
+		if _, err := spec.WriteFile(home, spec.KindSandbox, spec.SandboxDocker, cfg, ""); err != nil {
+			t.Fatal(err)
+		}
+		m := sandbox.NewManager(sandbox.ManagerOptions{Home: home})
+		t.Cleanup(m.Close)
+		// A conversation's tools are built without creating its sandbox.
+		ext, err := SandboxProvider(m, SandboxOptions{})(context.Background(), RunSpec{
+			Sandbox: spec.SandboxDocker, Info: func() RunInfo { return RunInfo{} },
+			Conversation: &ConversationSandbox{ConversationID: "c1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shell := ext.Tools[slices.IndexFunc(ext.Tools, func(tool Tool) bool { return tool.Name == "shell" })]
+		if v, text := shell.Policy(json.RawMessage(`{"command":"` + clone + `"}`)); v != want {
+			t.Errorf("%q: policy = %v %q, want %v", line, v, text, want)
+		}
+	}
+	// The node's repo still has stand-ins when the option is off; an approved call must not add a repo to them.
+	if lines := (&sandboxTools{}).provision(context.Background(), Call{Approval: "approved by user"}, nil, nil, clone); lines != nil {
+		t.Errorf("provision = %q, want nothing", lines)
 	}
 }
 

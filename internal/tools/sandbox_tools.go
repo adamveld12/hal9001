@@ -85,7 +85,7 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 	if err != nil {
 		return Extension{}, fmt.Errorf("sandbox %s: %w", run.Sandbox, err)
 	}
-	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run), remote: run.Sandbox != spec.SandboxLocal, seeded: seededRepo(run)}
+	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run), remote: p.fetchesRepos(run.Sandbox), seeded: seededRepo(run)}
 	return Extension{
 		Tools:     st.tools(),
 		Sandbox:   sess,
@@ -94,8 +94,8 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 }
 
 // runSpec is the sandbox.RunSpec of a run: the node's image, repo and ref, the git token and the input as input.json.
-// A remote sandbox without a repo gets the source of the token instead: the host asks it only for a repo fetched on
-// demand.
+// A sandbox without a repo that fetches repos on demand gets the source of the token instead: the host asks it only
+// for such a fetch.
 func (p *sandboxProvider) runSpec(ctx context.Context, run RunSpec, info RunInfo, key string) sandbox.RunSpec {
 	rs := sandbox.RunSpec{RunID: key, Image: run.Image, Repo: run.Repo, Ref: run.Ref}
 	if len(info.Input) > 0 {
@@ -108,10 +108,19 @@ func (p *sandboxProvider) runSpec(ctx context.Context, run RunSpec, info RunInfo
 	switch {
 	case run.Repo != "":
 		rs.GitToken = token(ctx)
-	case run.Sandbox != spec.SandboxLocal:
+	case p.fetchesRepos(run.Sandbox):
 		rs.GitTokenSource = token
 	}
 	return rs
+}
+
+// fetchesRepos reports whether hal fetches the GitHub repositories that git commands in a sandbox of backend name.
+func (p *sandboxProvider) fetchesRepos(backend string) bool {
+	if backend == spec.SandboxLocal {
+		return false
+	}
+	cfg, err := p.m.Config(backend)
+	return err == nil && cfg.GitHubRepos
 }
 
 // keepAlive is how long the sandbox of backend stays after its run ended. fallback is used when the config cannot be read.
@@ -170,8 +179,8 @@ type sandboxTools struct {
 	lease bool
 	// standIn is the repo whose stand-in origin the clone has (a repo on a remote backend); empty otherwise.
 	standIn string
-	// remote marks a sandbox on a remote backend. It has no GitHub credentials: hal fetches the GitHub repositories
-	// its git commands name, after the user approved each one.
+	// remote marks a sandbox on a remote backend with github_repos on: hal fetches the GitHub repositories its git
+	// commands name, after the user approved each one.
 	remote bool
 	// seeded is the node's repo (seededRepo), which needs no approval; empty without one.
 	seeded string
@@ -206,6 +215,9 @@ func (s *sandboxTools) ungranted(command string) []string {
 // approved the repository earlier or approved this call, which grants the repositories it names. It returns a line
 // for the agent about each repository it did not fetch.
 func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Session, g *sandbox.GitSet, command string) []string {
+	if !s.remote {
+		return nil
+	}
 	approved := strings.HasPrefix(c.Approval, "approved")
 	var lines []string
 	for _, repo := range sandbox.GitHubRepos(command) {

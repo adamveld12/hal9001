@@ -111,7 +111,7 @@ func (m *Manager) Open(ctx context.Context, backend string, rs RunSpec) (Session
 	if rs.Lifecycle == "" && mg != nil {
 		rs.Lifecycle = mg.cfg.Lifecycle
 	}
-	if backend != spec.SandboxLocal && rs.GitDir == "" {
+	if backend != spec.SandboxLocal && rs.GitDir == "" && (rs.Repo != "" || mg != nil && mg.cfg.GitHubRepos) {
 		rs.GitDir = filepath.Join(m.opts.Home, "data", "git")
 	}
 	var names []string

@@ -97,6 +97,9 @@ type Sandbox struct {
 	Socket  string   `yaml:"socket,omitempty" json:"socket"` // docker; default DOCKER_HOST or the standard socket
 	Images  []string `yaml:"images,omitempty" json:"images"` // docker, kubernetes; the first is the default
 	Network bool     `yaml:"network" json:"network"`         // docker; false disables container networking
+	// GitHubRepos is for remote backends: when true (the default) hal fetches the GitHub repositories that git
+	// commands name, after the user's approval; false leaves git commands alone.
+	GitHubRepos bool `yaml:"github_repos" json:"github_repos"`
 
 	OrgID             string            `yaml:"org_id,omitempty" json:"org_id"`                           // depot
 	ImageRef          string            `yaml:"image_ref,omitempty" json:"image_ref"`                     // depot
@@ -123,7 +126,7 @@ type Sandbox struct {
 func DefaultSandbox(backend string) Sandbox {
 	s := Sandbox{
 		Lifecycle: LifecyclePerRun, Approval: ApprovalRules, Timeout: Duration(10 * time.Minute), KeepAlive: DefaultSandboxKeepAlive,
-		Network: true,
+		Network: true, GitHubRepos: true,
 		Rules: SandboxRules{
 			Shell:   []SandboxShellRule{},
 			FSWrite: []SandboxPathRule{},
