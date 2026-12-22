@@ -5224,6 +5224,8 @@ export interface components {
       timeout: components["schemas"]["Duration"];
       /** @description How long the sandbox of a run stays after the run ends, so a chat can continue in it. `0s` removes it at once. Default `1m` when the file does not set it; any non-negative duration is accepted (`0` is accepted on input). */
       keep_alive: components["schemas"]["Duration"];
+      /** @description docker, depot, kubernetes, ssh: true (the default when the file does not set it) lets hal fetch the GitHub repositories that git commands name, after the user's approval; false leaves git commands alone. */
+      github_repos: boolean;
       resources: components["schemas"]["SandboxResources"];
       /** @description local, ssh: root directory (`<root>/runs/<run-id>` for per_run). local default `<home>/data/sandboxes/local`; ssh may be relative to the remote home. */
       root: string;

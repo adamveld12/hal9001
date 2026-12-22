@@ -85,7 +85,7 @@ One config per backend, one tab each. Stored in `<home>/sandboxes/<backend>.yaml
 `env.d/sandboxes/<backend>.env` (plain/secret markers as elsewhere).
 
 Common fields: `enabled`, `lifecycle: per_run | persistent`, `approval` (above), `env` (via the env section), `timeout`,
-`keep_alive` (below).
+`keep_alive` (below). Remote backends also have `github_repos` (default `true`; see Workspace seeding).
 
 | Backend | Config | per_run | persistent |
 |---|---|---|---|
@@ -180,6 +180,11 @@ At run start the sandbox workdir gets:
   asks about runs only when the user approved a command line that itself pushes. Pushes to the default branch, tags and
   branch deletions are not forwarded, and a push that GitHub moved under is rejected (force-with-lease),
 - `input.json` with the node input payload.
+
+With `github_repos: true` (the default) a remote backend can also use repositories the node does not name: when a git
+command names a `https://github.com/<owner>/<repo>` URL, hal asks the user to approve the repository, then fetches it
+into a stand-in `origin` like the one above. `github_repos: false` leaves git commands alone, for a sandbox that has its
+own GitHub credentials.
 
 ## Environment and secrets
 

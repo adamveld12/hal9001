@@ -19,6 +19,7 @@ const base: SandboxConfig = {
   socket: "",
   images: ["alpine:3"],
   network: true,
+  github_repos: true,
   org_id: "",
   image_ref: "",
   architecture: "",
