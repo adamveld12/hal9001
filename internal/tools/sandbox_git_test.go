@@ -149,6 +149,9 @@ func TestShellAsksBeforeFetchingARepo(t *testing.T) {
 	if v, _ := st.shellPolicy(args(clone)); v != VerdictAllow {
 		t.Errorf("policy of an approved repo = %v, want allow", v)
 	}
+	if v, _ := st.shellPolicy(args("git clone https://github.com/O/R.git x")); v != VerdictAllow {
+		t.Errorf("policy of another spelling of an approved repo = %v, want allow", v)
+	}
 }
 
 func TestRunSpecLooksUpTheGitTokenOnlyForARepo(t *testing.T) {
@@ -291,6 +294,7 @@ func TestApprovedPushCoversOnlyTheRepoItNames(t *testing.T) {
 		allowed       bool
 	}{
 		{toRepo, toRepo, true},
+		{"git push https://github.com/O/R feature", toRepo, true},
 		{"cd c && git push origin feature", toRepo, false},
 		{"git push https://github.com/o/other feature", toRepo, false},
 		{"git clone https://github.com/o/push-tools x", "git push origin feature", false},

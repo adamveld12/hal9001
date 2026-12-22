@@ -185,15 +185,17 @@ type sandboxTools struct {
 	// seeded is the node's repo (seededRepo), which needs no approval; empty without one.
 	seeded string
 	gmu    sync.Mutex
-	// granted holds the repositories the user approved fetching. It outlives a conversation's sandbox.
+	// granted holds, by sandbox.RepoID, the repositories the user approved fetching. It outlives a conversation's
+	// sandbox.
 	granted map[string]bool
-	// pushGranted holds the fetched repositories the user approved pushing to, for as long as granted.
+	// pushGranted holds, by sandbox.RepoID, the fetched repositories the user approved pushing to, for as long as
+	// granted.
 	pushGranted map[string]bool
 }
 
-// seededRepo is the node's repo in the form sandbox.GitHubRepos returns; empty without one.
+// seededRepo is the sandbox.RepoID of the node's repo; empty without one.
 func seededRepo(run RunSpec) string {
-	return sandbox.NormalizeRepo(sandbox.CleanRepo(run.Repo))
+	return sandbox.RepoID(run.Repo)
 }
 
 // gitSet is the stand-in remotes of the sandbox the tools have now, without creating one; nil when there are none.
@@ -210,7 +212,8 @@ func (s *sandboxTools) repos(command string, g *sandbox.GitSet) []string {
 	repos := sandbox.GitHubRepos(command)
 	if s.remote && g != nil {
 		for _, repo := range g.Leftovers() {
-			if !slices.Contains(repos, repo) {
+			id := sandbox.RepoID(repo)
+			if !slices.ContainsFunc(repos, func(r string) bool { return sandbox.RepoID(r) == id }) {
 				repos = append(repos, repo)
 			}
 		}
@@ -229,7 +232,7 @@ func (s *sandboxTools) ungranted(command string) []string {
 	defer s.gmu.Unlock()
 	var fresh []string
 	for _, repo := range repos {
-		if repo != s.seeded && !s.granted[repo] {
+		if id := sandbox.RepoID(repo); id != s.seeded && !s.granted[id] {
 			fresh = append(fresh, repo)
 		}
 	}
@@ -247,30 +250,32 @@ func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Sessi
 	var lines []string
 	decided := true
 	for _, repo := range s.repos(command, g) {
+		id := sandbox.RepoID(repo)
 		s.gmu.Lock()
-		granted := repo == s.seeded || s.granted[repo]
+		granted := id == s.seeded || s.granted[id]
 		if !granted && approved {
 			if s.granted == nil {
 				s.granted = map[string]bool{}
 			}
-			s.granted[repo], granted = true, true
+			s.granted[id], granted = true, true
 		}
 		s.gmu.Unlock()
 		switch {
-		case g.Has(repo):
-		case !granted:
-			decided = false
-			lines = append(lines, "not fetched "+repo+": needs your approval")
-		default:
+		case granted:
 			if err := g.Provision(ctx, sess, repo); err != nil {
 				lines = append(lines, "fetch "+repo+" failed: "+err.Error())
 			}
+		case !g.Has(repo):
+			decided = false
+			lines = append(lines, "not fetched "+repo+": needs your approval")
 		}
 	}
 	// Each leftover was approved and tried: a later command does not try a failed one again unless it names it.
 	if decided {
 		g.ForgetLeftovers()
 	}
+	// The command can spell a repository in more than the one way GitHubRepos returns.
+	g.AddSpellings(command)
 	return lines
 }
 
@@ -284,7 +289,7 @@ func (s *sandboxTools) ungrantedPush(command string) []string {
 	defer s.gmu.Unlock()
 	var fresh []string
 	for _, repo := range pushRepos(command) {
-		if repo != s.seeded && !s.pushGranted[repo] {
+		if id := sandbox.RepoID(repo); id != s.seeded && !s.pushGranted[id] {
 			fresh = append(fresh, repo)
 		}
 	}
@@ -297,7 +302,8 @@ func (s *sandboxTools) grantPush(c Call, command, push string) error {
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
 	for _, repo := range sandbox.GitHubRepos(push) {
-		if s.pushGranted[repo] {
+		id := sandbox.RepoID(repo)
+		if s.pushGranted[id] {
 			continue
 		}
 		if !strings.HasPrefix(c.Approval, "approved") || !approvesPush(command, push) {
@@ -307,7 +313,7 @@ func (s *sandboxTools) grantPush(c Call, command, push string) error {
 		if s.pushGranted == nil {
 			s.pushGranted = map[string]bool{}
 		}
-		s.pushGranted[repo] = true
+		s.pushGranted[id] = true
 	}
 	return nil
 }
@@ -689,7 +695,8 @@ func approvesPush(command, push string) bool {
 	}
 	named := sandbox.GitHubRepos(command)
 	for _, repo := range sandbox.GitHubRepos(push) {
-		if !slices.Contains(named, repo) {
+		id := sandbox.RepoID(repo)
+		if !slices.ContainsFunc(named, func(n string) bool { return sandbox.RepoID(n) == id }) {
 			return false
 		}
 	}

@@ -44,7 +44,10 @@ type GitRemote struct {
 	standIn, xfer string
 	// pushTo names the repo in the push command lines shown to Sync's allow function: origin for the node's repo, the
 	// repo itself for every other one.
-	pushTo        string
+	pushTo string
+	// spellings are the NormalizeRepo forms of repo, in exact case, that commands used. Git matches insteadOf
+	// case-sensitively, so each needs its own entry. Guarded by GitSet.mu once the remote is in a set.
+	spellings     []string
 	defaultBranch string
 	// known maps branch to commit: the branches of GitHub as the host last saw them, which is also what the stand-in's
 	// branches were set to. Whatever else the stand-in holds under refs/heads was pushed by the agent since.
@@ -119,16 +122,57 @@ func (gs *GitSet) ForgetLeftovers() {
 	gs.leftovers = nil
 }
 
-// NormalizeRepo is the form of a repo URL or path that two spellings of the same repo share: without trailing
-// slashes and without the .git suffix.
+// NormalizeRepo is a repo URL or path without trailing slashes and without the .git suffix.
 func NormalizeRepo(raw string) string {
 	return strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git")
 }
 
+// RepoID is the identity of a repo: two spellings with the same id name the same repository. GitHub ignores the
+// case of owner and repo names; local paths and other hosts keep theirs.
+func RepoID(repo string) string {
+	id := NormalizeRepo(CleanRepo(repo))
+	if isGitHub(id) {
+		return strings.ToLower(id)
+	}
+	return id
+}
+
+// isGitHub reports whether repo is an https URL of github.com.
+func isGitHub(repo string) bool {
+	u, err := url.Parse(repo)
+	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "github.com")
+}
+
 // Has reports whether the session has a stand-in for repo.
 func (gs *GitSet) Has(repo string) bool {
-	want := NormalizeRepo(repo)
-	return slices.ContainsFunc(gs.snapshot(), func(g *GitRemote) bool { return NormalizeRepo(g.Repo()) == want })
+	id := RepoID(repo)
+	return slices.ContainsFunc(gs.snapshot(), func(g *GitRemote) bool { return RepoID(g.repo) == id })
+}
+
+// alias makes the stand-in of repo reachable under this spelling too. It reports false when the set has no stand-in
+// for repo.
+func (gs *GitSet) alias(repo string) bool {
+	id, spelling := RepoID(repo), NormalizeRepo(CleanRepo(repo))
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	for _, g := range gs.remotes {
+		if RepoID(g.repo) != id {
+			continue
+		}
+		if !slices.Contains(g.spellings, spelling) {
+			g.spellings = append(g.spellings, spelling)
+		}
+		return true
+	}
+	return false
+}
+
+// AddSpellings makes every GitHub URL in command reach its repo's stand-in, where the set has one, however the URL
+// is capitalized.
+func (gs *GitSet) AddSpellings(command string) {
+	for _, repo := range gitHubSpellings(command) {
+		gs.alias(repo)
+	}
 }
 
 // Provision mirrors repo on the host and creates its stand-in in the sandbox, unless the session already has one.
@@ -136,7 +180,7 @@ func (gs *GitSet) Has(repo string) bool {
 func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
 	gs.provMu.Lock()
 	defer gs.provMu.Unlock()
-	if gs.Has(repo) {
+	if gs.alias(repo) {
 		return nil
 	}
 	if gs.token == "" && gs.tokenSource != nil {
@@ -224,16 +268,19 @@ func (gs *GitSet) Sync(ctx context.Context, s Session, allow func(command string
 
 // gitConfig is the git settings (key, value) that make git in the sandbox use the stand-in wherever a command or a
 // clone's recorded URL names the repo of a remote. Git takes the longest matching insteadOf prefix, so both
-// spellings of a repo (with and without .git) reach its stand-in.
+// forms of a URL (with and without .git) reach the stand-in, for every spelling of the repo.
 func (gs *GitSet) gitConfig(workdir string) [][2]string {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
 	var settings [][2]string
-	for _, g := range gs.snapshot() {
+	for _, g := range gs.remotes {
 		p := path.Join(workdir, g.standIn)
-		base := NormalizeRepo(g.Repo())
-		settings = append(settings,
-			[2]string{"url." + p + ".insteadOf", base + ".git"},
-			[2]string{"url." + strings.TrimSuffix(p, ".git") + ".insteadOf", base},
-		)
+		for _, base := range g.spellings {
+			settings = append(settings,
+				[2]string{"url." + p + ".insteadOf", base + ".git"},
+				[2]string{"url." + strings.TrimSuffix(p, ".git") + ".insteadOf", base},
+			)
+		}
 	}
 	return settings
 }
@@ -271,10 +318,22 @@ func gitConfigExports(settings [][2]string) string {
 
 var gitHubRepoRE = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+)`)
 
-// GitHubRepos returns the GitHub repositories that command names by their https URL, each once as
-// https://github.com/<owner>/<repo>, in order of first appearance. A URL that goes on after the repo (an issue, a
-// release download) does not name a repo to fetch.
+// GitHubRepos returns the GitHub repositories that command names by their https URL, each once (RepoID) as
+// https://github.com/<owner>/<repo> in its first spelling, in order of first appearance. A URL that goes on after
+// the repo (an issue, a release download) does not name a repo to fetch.
 func GitHubRepos(command string) []string {
+	var repos []string
+	for _, repo := range gitHubSpellings(command) {
+		id := RepoID(repo)
+		if !slices.ContainsFunc(repos, func(r string) bool { return RepoID(r) == id }) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+// gitHubSpellings is every distinct spelling of the URLs that GitHubRepos reads from command.
+func gitHubSpellings(command string) []string {
 	var repos []string
 	for _, m := range gitHubRepoRE.FindAllStringSubmatchIndex(command, -1) {
 		owner, name := command[m[2]:m[3]], strings.TrimSuffix(command[m[4]:m[5]], ".git")
@@ -326,7 +385,10 @@ func newGitRemote(rs RunSpec, primary bool) (*GitRemote, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &GitRemote{repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir, pushTo: "origin"}
+	g := &GitRemote{
+		repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir, pushTo: "origin",
+		spellings: []string{NormalizeRepo(CleanRepo(rs.Repo))},
+	}
 	if !primary {
 		key, _ := repoKey(rs.Repo) // mirrorPath accepted it
 		g.standIn, g.xfer = ".hal/origins/"+key+".git", ".hal/xfer-"+strings.ReplaceAll(key, "/", "__")
@@ -335,10 +397,15 @@ func newGitRemote(rs RunSpec, primary bool) (*GitRemote, error) {
 	return g, nil
 }
 
-// repoKey is the name of repo in paths: its cleaned form with every other character replaced.
+// repoKey is the name of repo in paths: its cleaned form, for a GitHub repo its RepoID, with every other character
+// replaced.
 func repoKey(repo string) (string, error) {
+	clean := CleanRepo(repo)
+	if isGitHub(clean) {
+		clean = RepoID(clean)
+	}
 	var b strings.Builder
-	for _, r := range CleanRepo(repo) {
+	for _, r := range clean {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_', r == '/':
 			b.WriteRune(r)
@@ -435,8 +502,7 @@ func (g *GitRemote) hostGit(ctx context.Context, dir string, stdin []byte, args 
 
 // credentialed reports whether the token goes to the repo's host: only github.com ever gets it.
 func (g *GitRemote) credentialed() bool {
-	u, err := url.Parse(g.repo)
-	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "github.com")
+	return isGitHub(g.repo)
 }
 
 // mirrorGit runs git in the mirror.

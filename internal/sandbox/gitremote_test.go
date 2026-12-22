@@ -389,9 +389,53 @@ func TestGitHubRepos(t *testing.T) {
 		{`git commit -m "fixes https://github.com/o/r/issues/5"`, nil},
 		{"apt-get install -y git && curl -L https://github.com/o/r/releases/download/v1/x.tgz", nil},
 		{`git clone "https://github.com/o/r"; git fetch https://github.com/o/r.git/`, []string{"https://github.com/o/r"}},
+		{"git clone https://github.com/Acme/App && git fetch https://github.com/acme/app", []string{"https://github.com/Acme/App"}},
 	} {
 		if got := GitHubRepos(tc.command); strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("GitHubRepos(%q) = %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}
+
+func TestRepoID(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/Acme/App":               "https://github.com/acme/app",
+		"https://GitHub.com/Acme/App.git":           "https://github.com/acme/app",
+		"https://github.com/Acme/App/":              "https://github.com/acme/app",
+		"https://user:secret@github.com/Acme/App":   "https://github.com/acme/app",
+		"https://gitlab.com/Acme/App.git":           "https://gitlab.com/Acme/App",
+		"/Users/Me/github.com/App.git":              "/Users/Me/github.com/App",
+		"https://github.com.example.test/Acme/App/": "https://github.com.example.test/Acme/App",
+	} {
+		if got := RepoID(in); got != want {
+			t.Errorf("RepoID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAnotherSpellingSharesTheStandIn(t *testing.T) {
+	gs := newGitSet(RunSpec{GitDir: t.TempDir()})
+	g, err := newGitRemote(RunSpec{Repo: "https://github.com/Acme/App", GitDir: gs.dir}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs.add(g)
+	// No session: a repo the set has is neither fetched nor set up again.
+	if err := gs.Provision(context.Background(), nil, "https://github.com/acme/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	gs.AddSpellings("git fetch https://github.com/ACME/app")
+	if n := len(gs.snapshot()); n != 1 {
+		t.Fatalf("remotes = %d, want 1", n)
+	}
+	rewritten := map[string]string{} // URL to the stand-in git uses for it
+	for _, kv := range gs.gitConfig("/w") {
+		rewritten[kv[1]] = strings.TrimSuffix(strings.TrimPrefix(kv[0], "url."), ".insteadOf")
+	}
+	const standIn = "/w/.hal/origins/https_/github.com/acme/app"
+	for _, url := range []string{"https://github.com/Acme/App", "https://github.com/acme/app", "https://github.com/ACME/app"} {
+		if rewritten[url] != standIn || rewritten[url+".git"] != standIn+".git" {
+			t.Errorf("%s is rewritten to %q and %q, want the one stand-in", url, rewritten[url], rewritten[url+".git"])
 		}
 	}
 }
