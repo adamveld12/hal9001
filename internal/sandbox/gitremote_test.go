@@ -475,6 +475,22 @@ func TestProvisionedRepoNeverSeesToken(t *testing.T) {
 	}
 }
 
+func TestProvisionAsksForTheTokenOnce(t *testing.T) {
+	a, b := newGitHub(t), newGitHub(t)
+	backend, _ := newLocal(t, spec.LifecyclePerRun, Env{})
+	calls := 0
+	// No answer is an answer too: a public repo needs no token.
+	s := prepare(t, backend, t.TempDir(), RunSpec{RunID: "r1", GitTokenSource: func(context.Context) string { calls++; return "" }})
+	if calls != 0 {
+		t.Fatalf("opening the session asked for the token %d times", calls)
+	}
+	provision(t, s, a.bare)
+	provision(t, s, b.bare)
+	if calls != 1 {
+		t.Errorf("two repos asked for the token %d times, want 1", calls)
+	}
+}
+
 // shRun is the transport of a remote session that runs its scripts on this machine.
 func shRun(ctx context.Context, script string, stdin []byte, _ time.Duration, _ int) (rawResult, error) {
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
