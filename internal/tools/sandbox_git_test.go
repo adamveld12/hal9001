@@ -158,14 +158,17 @@ func TestRunSpecLooksUpTheGitTokenOnlyForARepo(t *testing.T) {
 	calls := 0
 	m := sandbox.NewManager(sandbox.ManagerOptions{Home: t.TempDir()})
 	t.Cleanup(m.Close)
-	p := &sandboxProvider{m: m, opt: SandboxOptions{GitToken: func(context.Context) string { calls++; return "tok" }}}
+	p := &sandboxProvider{m: m, tokens: sandbox.NewTokenCache(func(context.Context) string { calls++; return "tok" })}
 	rs := p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker}, RunInfo{}, "r1")
-	if calls != 0 || rs.GitTokenSource == nil {
-		t.Errorf("without a repo: %d lookups, source set = %v; want the lookup left to the first fetch", calls, rs.GitTokenSource != nil)
+	if calls != 0 || rs.GitTokens == nil {
+		t.Errorf("without a repo: %d lookups, cache set = %v; want the lookup left to the first fetch", calls, rs.GitTokens != nil)
 	}
-	rs = p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker, Repo: "https://github.com/o/r"}, RunInfo{}, "r1")
-	if calls != 1 || rs.GitToken != "tok" {
-		t.Errorf("with a repo: %d lookups, token %q; want the token at open", calls, rs.GitToken)
+	// The token is looked up once for every sandbox of the provider.
+	for range 2 {
+		rs = p.runSpec(context.Background(), RunSpec{Sandbox: spec.SandboxDocker, Repo: "https://github.com/o/r"}, RunInfo{}, "r1")
+		if calls != 1 || rs.GitToken != "tok" {
+			t.Errorf("with a repo: %d lookups, token %q; want the token from one lookup", calls, rs.GitToken)
+		}
 	}
 }
 

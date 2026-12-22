@@ -20,7 +20,8 @@ import (
 // SandboxOptions configures SandboxProvider.
 type SandboxOptions struct {
 	// GitToken returns the token used to clone RunSpec.Repo and, on remote backends, to fetch and push on the host (it
-	// never enters the sandbox); nil uses the user's `gh auth token`.
+	// never enters the sandbox); nil uses the user's `gh auth token`. It is asked once and its answer kept for every
+	// sandbox, until GitHub rejects the token.
 	GitToken func(ctx context.Context) string
 	// Log returns the run log of one sandbox session (provisioning, every operation, teardown); nil keeps no log. For a
 	// conversation's sandbox (rs.Conversation set) it opens a session that belongs to the conversation.
@@ -40,13 +41,19 @@ const maxReadBytes = 256 << 10
 // first. For a conversation (RunSpec.Conversation) the provider returns a lease: see sandbox_lease.go.
 // fs_write and shell approvals follow the sandbox's policy.
 func SandboxProvider(m *sandbox.Manager, opt SandboxOptions) Provider {
-	p := &sandboxProvider{m: m, opt: opt, workspaces: map[string]string{}}
+	source := opt.GitToken
+	if source == nil {
+		source = sandbox.GitHubToken
+	}
+	p := &sandboxProvider{m: m, opt: opt, tokens: sandbox.NewTokenCache(source), workspaces: map[string]string{}}
 	return p.provide
 }
 
 type sandboxProvider struct {
 	m   *sandbox.Manager
 	opt SandboxOptions
+	// tokens keeps the git token (opt.GitToken) for every sandbox of the provider.
+	tokens *sandbox.TokenCache
 
 	mu sync.Mutex
 	// workspaces maps the workspace key of a held run sandbox (the node run id) to its Keeper key (the agent run id).
@@ -94,22 +101,17 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 }
 
 // runSpec is the sandbox.RunSpec of a run: the node's image, repo and ref, the git token and the input as input.json.
-// A sandbox without a repo that fetches repos on demand gets the source of the token instead: the host asks it only
-// for such a fetch.
+// A sandbox without a repo that fetches repos on demand gets only the token cache: the host asks it at such a fetch.
 func (p *sandboxProvider) runSpec(ctx context.Context, run RunSpec, info RunInfo, key string) sandbox.RunSpec {
 	rs := sandbox.RunSpec{RunID: key, Image: run.Image, Repo: run.Repo, Ref: run.Ref}
 	if len(info.Input) > 0 {
 		rs.Input = info.Input
 	}
-	token := p.opt.GitToken
-	if token == nil {
-		token = sandbox.GitHubToken
+	if run.Repo != "" {
+		rs.GitToken = p.tokens.Token(ctx)
 	}
-	switch {
-	case run.Repo != "":
-		rs.GitToken = token(ctx)
-	case p.fetchesRepos(run.Sandbox):
-		rs.GitTokenSource = token
+	if run.Repo != "" || p.fetchesRepos(run.Sandbox) {
+		rs.GitTokens = p.tokens
 	}
 	return rs
 }
