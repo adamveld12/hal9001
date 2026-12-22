@@ -187,6 +187,8 @@ type sandboxTools struct {
 	gmu    sync.Mutex
 	// granted holds the repositories the user approved fetching. It outlives a conversation's sandbox.
 	granted map[string]bool
+	// pushGranted holds the fetched repositories the user approved pushing to, for as long as granted.
+	pushGranted map[string]bool
 }
 
 // seededRepo is the node's repo in the form sandbox.GitHubRepos returns; empty without one.
@@ -243,11 +245,52 @@ func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Sessi
 	return lines
 }
 
+// ungrantedPush returns the GitHub repositories that command visibly pushes to and the user has not approved pushing
+// to yet. Only a command in a remote sandbox has any.
+func (s *sandboxTools) ungrantedPush(command string) []string {
+	if !s.remote {
+		return nil
+	}
+	s.gmu.Lock()
+	defer s.gmu.Unlock()
+	var fresh []string
+	for _, repo := range pushRepos(command) {
+		if repo != s.seeded && !s.pushGranted[repo] {
+			fresh = append(fresh, repo)
+		}
+	}
+	return fresh
+}
+
+// grantPush requires the user's approval, once, for each repository that push names by URL (one added on demand):
+// approving its fetch does not let the sandbox push to it.
+func (s *sandboxTools) grantPush(c Call, command, push string) error {
+	s.gmu.Lock()
+	defer s.gmu.Unlock()
+	for _, repo := range sandbox.GitHubRepos(push) {
+		if s.pushGranted[repo] {
+			continue
+		}
+		if !strings.HasPrefix(c.Approval, "approved") || !approvesPush(command, push) {
+			// The command comes first: the git result line cuts off the end of a long message.
+			return fmt.Errorf("run exactly `%s` so the user can approve it: pushing to %s needs the user's approval once", push, repo)
+		}
+		if s.pushGranted == nil {
+			s.pushGranted = map[string]bool{}
+		}
+		s.pushGranted[repo] = true
+	}
+	return nil
+}
+
 // sensitiveShell is the Sensitive func of shell. The user chose to auto-approve every command the sandbox policy sends
-// for approval, but not that hal fetches a repository with their GitHub login.
+// for approval, but not that hal fetches or pushes to a repository with their GitHub login.
 func (s *sandboxTools) sensitiveShell(raw json.RawMessage) string {
 	var a struct{ Command string }
 	_ = json.Unmarshal(raw, &a)
+	if pushes := s.ungrantedPush(a.Command); len(pushes) > 0 {
+		return "the command pushes to repositories hal would forward to GitHub with your GitHub login: " + strings.Join(pushes, ", ")
+	}
 	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
 		return "the command names repositories hal would fetch with your GitHub login: " + strings.Join(fresh, ", ")
 	}
@@ -422,6 +465,7 @@ func (s *sandboxTools) standInNote() string {
 		} else {
 			note += forwards
 		}
+		note += " The first push to such a repository must be run as `git push https://github.com/OWNER/REPO BRANCH` so the user can approve it."
 	}
 	return note
 }
@@ -506,10 +550,19 @@ func (s *sandboxTools) shellPolicy(raw json.RawMessage) (Verdict, string) {
 	if d.Action == "deny" {
 		return VerdictDeny, fmt.Sprintf("shell command is denied by the %s sandbox policy: %s", s.name, d.Reason)
 	}
-	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
-		return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command that names %s; hal will fetch it with your GitHub login and copy it into the sandbox, "+
-			"and from then on forward the branches the sandbox pushes to it, as the sandbox's shell policy allows (%s):\n\n%s",
-			s.name, strings.Join(fresh, ", "), d.Reason, a.Command)
+	var facts []string
+	fresh, pushes := s.ungranted(a.Command), s.ungrantedPush(a.Command)
+	if len(fresh) > 0 {
+		facts = append(facts, "names "+strings.Join(fresh, ", ")+"; hal will fetch it with your GitHub login and copy it into the sandbox")
+	}
+	if len(pushes) > 0 {
+		facts = append(facts, "pushes to "+strings.Join(pushes, ", ")+"; hal will forward the branches the sandbox pushes to it to GitHub "+
+			"with your GitHub login, from now on under the sandbox's shell policy")
+	} else if len(fresh) > 0 {
+		facts = append(facts, "pushes to it need a separate approval")
+	}
+	if len(facts) > 0 {
+		return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command that %s (%s):\n\n%s", s.name, strings.Join(facts, "; "), d.Reason, a.Command)
 	}
 	if d.Action != "approve" {
 		return VerdictAllow, d.Reason
@@ -573,10 +626,23 @@ var (
 	urlText = regexp.MustCompile(`https?://\S+`)
 )
 
+// visiblyPushes reports whether the command line itself says that it pushes.
+func visiblyPushes(command string) bool {
+	return pushWord.MatchString(urlText.ReplaceAllString(command, " "))
+}
+
+// pushRepos returns the GitHub repositories that a pushing command names.
+func pushRepos(command string) []string {
+	if !visiblyPushes(command) {
+		return nil
+	}
+	return sandbox.GitHubRepos(command)
+}
+
 // approvesPush reports whether the user's approval of command covers the push command line push: command itself
 // pushes, and names every GitHub repository that push names.
 func approvesPush(command, push string) bool {
-	if !pushWord.MatchString(urlText.ReplaceAllString(command, " ")) {
+	if !visiblyPushes(command) {
 		return false
 	}
 	named := sandbox.GitHubRepos(command)
@@ -597,11 +663,14 @@ func (s *sandboxTools) session(ctx context.Context) (sandbox.Session, error) {
 	return s.sess, nil
 }
 
-// allowPush decides, under the shell policy, on a push of a stand-in that command made. A policy that asks for
-// approval is satisfied only by the user's approval of a command line that itself pushes, to the same repository
-// when the push names one (approvesPush).
+// allowPush decides on a push of a stand-in that command made: the repository must be granted (grantPush), then the
+// shell policy applies. A policy that asks for approval is satisfied only by the user's approval of a command line
+// that itself pushes, to the same repository when the push names one (approvesPush).
 func (s *sandboxTools) allowPush(c Call, command string) func(string) error {
 	return func(push string) error {
+		if err := s.grantPush(c, command, push); err != nil {
+			return err
+		}
 		d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": push})
 		switch d.Action {
 		case spec.RuleDeny:
