@@ -530,7 +530,7 @@ func (s *sandboxTools) shell(ctx context.Context, c Call) (Result, error) {
 			gitLines = append(gitLines, "refresh failed: "+err.Error())
 		}
 	}
-	res, err := sess.Exec(ctx, a.Command, stdin, time.Duration(a.TimeoutSeconds)*time.Second)
+	res, err := sess.Exec(sandbox.WithStandIns(ctx), a.Command, stdin, time.Duration(a.TimeoutSeconds)*time.Second)
 	if err != nil {
 		return Result{}, err
 	}

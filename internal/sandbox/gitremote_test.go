@@ -57,10 +57,10 @@ func (gh *gitHub) commit(t *testing.T, file, content, msg string) {
 	runGit(t, gh.work, "push", "-q", "origin", "HEAD")
 }
 
-// sh runs a command in the sandbox and fails the test unless it exits 0.
+// sh runs a command in the sandbox as the agent's and fails the test unless it exits 0.
 func sh(t *testing.T, s Session, cmd string) string {
 	t.Helper()
-	res, err := s.Exec(context.Background(), cmd, nil, time.Minute)
+	res, err := s.Exec(WithStandIns(context.Background()), cmd, nil, time.Minute)
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("%s: exit %d err %v\n%s%s", cmd, res.ExitCode, err, res.Stdout, res.Stderr)
 	}
@@ -416,6 +416,30 @@ func TestProvisionedRepoIsUsedThroughItsStandIn(t *testing.T) {
 		t.Errorf("origin resolves to %q, want the stand-in", got)
 	}
 	sh(t, s, "git -C c fetch -q origin")
+}
+
+func TestStandInsOnlyForMarkedCommands(t *testing.T) {
+	gh := newGitHub(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &remoteSession{workdir: dir, run: shRun, timeout: time.Minute}
+	if err := seed(context.Background(), remote, RunSpec{RunID: "r1", GitDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]Session{"local": newBareSandbox(t), "remote": remote} {
+		provision(t, s, gh.bare)
+		// --get-url prints where git would go for the URL.
+		cmd := "git ls-remote --get-url " + gh.bare
+		if got := sh(t, s, cmd); !strings.Contains(got, "/.hal/origins/") {
+			t.Errorf("%s: marked command reaches %q, want the stand-in", name, got)
+		}
+		res, err := s.Exec(context.Background(), cmd, nil, time.Minute)
+		if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != gh.bare {
+			t.Errorf("%s: unmarked command reaches %q (exit %d, err %v), want the repo itself", name, res.Stdout, res.ExitCode, err)
+		}
+	}
 }
 
 func TestProvisionedReposSyncSeparately(t *testing.T) {
