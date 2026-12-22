@@ -1,10 +1,12 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -361,6 +363,9 @@ func TestGitHubRepos(t *testing.T) {
 		{"git clone https://gitlab.com/o/r", nil},
 		{"git clone git@github.com:o/r.git", nil},
 		{"git clone https://github.com/o/..", nil},
+		{`git commit -m "fixes https://github.com/o/r/issues/5"`, nil},
+		{"apt-get install -y git && curl -L https://github.com/o/r/releases/download/v1/x.tgz", nil},
+		{`git clone "https://github.com/o/r"; git fetch https://github.com/o/r.git/`, []string{"https://github.com/o/r"}},
 	} {
 		if got := GitHubRepos(tc.command); strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("GitHubRepos(%q) = %q, want %q", tc.command, got, tc.want)
@@ -389,7 +394,9 @@ func TestProvisionedRepoIsUsedThroughItsStandIn(t *testing.T) {
 	gh := newGitHub(t)
 	s := newBareSandbox(t)
 	provision(t, s, gh.bare)
-	sh(t, s, "git clone -q "+gh.bare+" c && cd c && git checkout -q -b feature && "+asTester+" commit -q --allow-empty -m work && git push -q origin feature")
+	// The spelling without .git, which the shell tool recommends.
+	url := strings.TrimSuffix(gh.bare, ".git")
+	sh(t, s, "git clone -q "+url+" c && cd c && git checkout -q -b feature && "+asTester+" commit -q --allow-empty -m work && git push -q origin feature")
 	want := sh(t, s, "git -C c rev-parse HEAD")
 	if out := gitOut(t, gh.bare, "branch", "--list", "feature"); out != "" {
 		t.Fatalf("the push went to GitHub directly, not to the stand-in: %q", out)
@@ -402,8 +409,8 @@ func TestProvisionedRepoIsUsedThroughItsStandIn(t *testing.T) {
 		t.Errorf("GitHub feature = %s, want %s", got, want)
 	}
 	// The clone records the repo's own URL: a later command reaches the stand-in all the same.
-	if got := sh(t, s, "git -C c config remote.origin.url"); got != gh.bare {
-		t.Errorf("recorded origin = %q, want %q", got, gh.bare)
+	if got := sh(t, s, "git -C c config remote.origin.url"); got != url {
+		t.Errorf("recorded origin = %q, want %q", got, url)
 	}
 	if got := sh(t, s, "git -C c remote get-url origin"); !strings.Contains(got, "/.hal/origins/") {
 		t.Errorf("origin resolves to %q, want the stand-in", got)
@@ -421,7 +428,11 @@ func TestProvisionedReposSyncSeparately(t *testing.T) {
 	}
 	push(a, "ca", "from-a")
 	push(b, "cb", "from-b")
-	lines := syncGit(t, s, allowAll)
+	var commands []string
+	lines := syncGit(t, s, func(c string) error { commands = append(commands, c); return nil })
+	if want := []string{"git push " + a.bare + " from-a", "git push " + b.bare + " from-b"}; strings.Join(commands, "\n") != strings.Join(want, "\n") {
+		t.Errorf("allow saw %q, want %q: each push must name its repo", commands, want)
+	}
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], a.bare+": pushed from-a to "+a.bare+" (new branch, ") ||
 		!strings.HasPrefix(lines[1], b.bare+": pushed from-b to "+b.bare+" (new branch, ") {
 		t.Fatalf("lines = %q", lines)
@@ -457,9 +468,75 @@ func TestProvisionedRepoNeverSeesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	enc := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-	for _, c := range append(rec.seen, GitOf(rec).environ(phys)...) {
+	for _, c := range append(rec.seen, appendGitConfig(nil, GitOf(rec).gitConfig(phys))...) {
 		if strings.Contains(c, token) || strings.Contains(c, enc) {
 			t.Fatalf("token reached the sandbox: %q", c)
 		}
+	}
+}
+
+// shRun is the transport of a remote session that runs its scripts on this machine.
+func shRun(ctx context.Context, script string, stdin []byte, _ time.Duration, _ int) (rawResult, error) {
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	res := rawResult{Stdout: out.Bytes(), Stderr: errb.Bytes()}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		res.ExitCode, err = ee.ExitCode(), nil
+	}
+	return res, err
+}
+
+func TestProvisionedRepoOnARemoteSession(t *testing.T) {
+	gh := newGitHub(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sandbox has git settings of its own in the environment: they must stay in effect.
+	s := &remoteSession{workdir: dir, run: shRun, timeout: time.Minute, inlineEnv: true, env: map[string]string{
+		"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "preset",
+	}}
+	if err := seed(context.Background(), s, RunSpec{RunID: "r1", GitDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	provision(t, s, gh.bare)
+	sh(t, s, "git clone -q "+gh.bare+" c && cd c && git checkout -q -b feature && git -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m work && git push -q origin feature")
+	if got := sh(t, s, "git -C c log -1 --format=%an"); got != "preset" {
+		t.Errorf("author = %q, want the name from the sandbox's own GIT_CONFIG_* settings", got)
+	}
+	if out := gitOut(t, gh.bare, "branch", "--list", "feature"); out != "" {
+		t.Fatalf("the push went to GitHub directly, not to the stand-in: %q", out)
+	}
+	if lines := syncGit(t, s, allowAll); len(lines) != 1 || !strings.HasPrefix(lines[0], "pushed feature to ") {
+		t.Fatalf("lines = %q", lines)
+	}
+	if got, want := gh.head(t, "feature"), sh(t, s, "git -C c rev-parse HEAD"); got != want {
+		t.Errorf("GitHub feature = %s, want %s", got, want)
+	}
+}
+
+func TestStandInFollowsADefaultBranchChange(t *testing.T) {
+	noThrottle(t)
+	gh := newGitHub(t)
+	s := newSandbox(t, gh)
+	runGit(t, gh.work, "push", "-q", "origin", "HEAD:refs/heads/trunk")
+	runGit(t, gh.bare, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	if err := GitOf(s).Refresh(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	before := gh.head(t, "trunk")
+	sh(t, s, "git fetch -q && git checkout -q trunk")
+	commitIn(t, s, "sneaky")
+	sh(t, s, "git push -q origin trunk")
+	lines := syncGit(t, s, allowAll)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "refused: pushing to the default branch trunk is not allowed") {
+		t.Fatalf("lines = %q", lines)
+	}
+	if got := gh.head(t, "trunk"); got != before {
+		t.Errorf("GitHub trunk moved to %s", got)
 	}
 }

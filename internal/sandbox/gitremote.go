@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,9 @@ type GitRemote struct {
 	id string
 	// standIn and xfer are the workdir-relative paths of the stand-in and of the directory bundles pass through.
 	standIn, xfer string
+	// pushTo names the repo in the push command lines shown to Sync's allow function: origin for the node's repo, the
+	// repo itself for every other one.
+	pushTo        string
 	defaultBranch string
 	// known maps branch to commit: the branches of GitHub as the host last saw them, which is also what the stand-in's
 	// branches were set to. Whatever else the stand-in holds under refs/heads was pushed by the agent since.
@@ -85,7 +89,7 @@ func (gs *GitSet) Has(repo string) bool {
 }
 
 // Provision mirrors repo on the host and creates its stand-in in the sandbox, unless the session already has one.
-// From then on git in the sandbox reads and pushes repo through the stand-in (environ).
+// From then on git in the sandbox reads and pushes repo through the stand-in (gitConfig).
 func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
 	gs.provMu.Lock()
 	defer gs.provMu.Unlock()
@@ -96,33 +100,68 @@ func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkSandboxGit(ctx, s); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.prepareStandIn(ctx, s, nil); err != nil {
-		return fmt.Errorf("fetch %s: %w", g.Repo(), err)
+	if err := g.prepareStandIn(ctx, s); err != nil {
+		return err
 	}
 	g.refreshed = time.Now()
 	gs.add(g)
 	return nil
 }
 
-// Refresh refreshes every remote (GitRemote.Refresh) and returns the first error.
-func (gs *GitSet) Refresh(ctx context.Context, s Session) error {
-	var first error
-	for _, g := range gs.snapshot() {
-		if err := g.Refresh(ctx, s); err != nil && first == nil {
-			first = err
+// checkSandboxGit reports why the sandbox cannot use a stand-in added later: it has no git, or one that ignores
+// the GIT_CONFIG_* variables (older than 2.31).
+func checkSandboxGit(ctx context.Context, s Session) error {
+	res, err := s.Exec(ctx, "git --version", nil, gitTimeout)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return errors.New("git is not installed in the sandbox; install it in a separate command first")
+	}
+	// "git version 2.39.5 (Apple Git-154)"
+	if f := strings.Fields(res.Stdout); len(f) >= 3 {
+		v := strings.SplitN(f[2], ".", 3)
+		major, _ := strconv.Atoi(v[0])
+		minor := 0
+		if len(v) > 1 {
+			minor, _ = strconv.Atoi(v[1])
+		}
+		if major > 0 && (major < 2 || major == 2 && minor < 31) {
+			return fmt.Errorf("the sandbox has git %s; hal needs git 2.31 or newer there", f[2])
 		}
 	}
-	return first
+	return nil
 }
 
-// Sync forwards the pushes of every remote (GitRemote.Sync) and returns the first error. With more than one remote
-// each line starts with the repo it is about.
+// named says which repo err is about when the session has more than one.
+func named(g *GitRemote, several bool, err error) error {
+	if err == nil || !several {
+		return err
+	}
+	return fmt.Errorf("%s: %w", g.Repo(), err)
+}
+
+// Refresh refreshes every remote (GitRemote.Refresh) and returns their errors.
+func (gs *GitSet) Refresh(ctx context.Context, s Session) error {
+	remotes := gs.snapshot()
+	var errs []error
+	for _, g := range remotes {
+		errs = append(errs, named(g, len(remotes) > 1, g.Refresh(ctx, s)))
+	}
+	return errors.Join(errs...)
+}
+
+// Sync forwards the pushes of every remote (GitRemote.Sync) and returns their errors. With more than one remote
+// each line and error starts with the repo it is about.
 func (gs *GitSet) Sync(ctx context.Context, s Session, allow func(command string) error) ([]string, error) {
 	remotes := gs.snapshot()
 	var all []string
-	var first error
+	var errs []error
 	for _, g := range remotes {
 		lines, err := g.Sync(ctx, s, allow)
 		for _, line := range lines {
@@ -131,48 +170,74 @@ func (gs *GitSet) Sync(ctx context.Context, s Session, allow func(command string
 			}
 			all = append(all, line)
 		}
-		if err != nil && first == nil {
-			first = err
-		}
+		errs = append(errs, named(g, len(remotes) > 1, err))
 	}
-	return all, first
+	return all, errors.Join(errs...)
 }
 
-// environ is the environment ("K=V") that makes git in the sandbox use the stand-in wherever a command or a
+// gitConfig is the git settings (key, value) that make git in the sandbox use the stand-in wherever a command or a
 // clone's recorded URL names the repo of a remote. Git takes the longest matching insteadOf prefix, so both
 // spellings of a repo (with and without .git) reach its stand-in.
-func (gs *GitSet) environ(workdir string) []string {
-	remotes := gs.snapshot()
-	if len(remotes) == 0 {
-		return nil
-	}
-	env := make([]string, 0, 1+4*len(remotes))
-	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", 2*len(remotes)))
-	for i, g := range remotes {
+func (gs *GitSet) gitConfig(workdir string) [][2]string {
+	var settings [][2]string
+	for _, g := range gs.snapshot() {
 		p := path.Join(workdir, g.standIn)
 		base := NormalizeRepo(g.Repo())
-		env = append(env,
-			fmt.Sprintf("GIT_CONFIG_KEY_%d=url.%s.insteadOf", 2*i, p),
-			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s.git", 2*i, base),
-			fmt.Sprintf("GIT_CONFIG_KEY_%d=url.%s.insteadOf", 2*i+1, strings.TrimSuffix(p, ".git")),
-			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", 2*i+1, base),
+		settings = append(settings,
+			[2]string{"url." + p + ".insteadOf", base + ".git"},
+			[2]string{"url." + strings.TrimSuffix(p, ".git") + ".insteadOf", base},
 		)
 	}
-	return env
+	return settings
+}
+
+// appendGitConfig adds settings to env as GIT_CONFIG_* entries, after the ones env already holds.
+func appendGitConfig(env []string, settings [][2]string) []string {
+	if len(settings) == 0 {
+		return env
+	}
+	n := 0
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok {
+			n, _ = strconv.Atoi(v)
+		}
+	}
+	for i, kv := range settings {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n+i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n+i, kv[1]))
+	}
+	return append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+len(settings)))
+}
+
+// gitConfigExports is the shell lines that export settings as GIT_CONFIG_* entries, after the ones already set.
+func gitConfigExports(settings [][2]string) string {
+	if len(settings) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("_hal_n=${GIT_CONFIG_COUNT:-0}\n")
+	for i, kv := range settings {
+		fmt.Fprintf(&b, "export \"GIT_CONFIG_KEY_$((_hal_n+%d))=\"%s \"GIT_CONFIG_VALUE_$((_hal_n+%d))=\"%s\n", i, shQuote(kv[0]), i, shQuote(kv[1]))
+	}
+	fmt.Fprintf(&b, "export GIT_CONFIG_COUNT=$((_hal_n+%d))\nunset _hal_n\n", len(settings))
+	return b.String()
 }
 
 var gitHubRepoRE = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+)`)
 
 // GitHubRepos returns the GitHub repositories that command names by their https URL, each once as
-// https://github.com/<owner>/<repo>, in order of first appearance.
+// https://github.com/<owner>/<repo>, in order of first appearance. A URL that goes on after the repo (an issue, a
+// release download) does not name a repo to fetch.
 func GitHubRepos(command string) []string {
 	var repos []string
-	for _, m := range gitHubRepoRE.FindAllStringSubmatch(command, -1) {
-		name := strings.TrimSuffix(m[2], ".git")
+	for _, m := range gitHubRepoRE.FindAllStringSubmatchIndex(command, -1) {
+		owner, name := command[m[2]:m[3]], strings.TrimSuffix(command[m[4]:m[5]], ".git")
 		if name == "" || name == "." || name == ".." {
 			continue
 		}
-		if repo := "https://github.com/" + m[1] + "/" + name; !slices.Contains(repos, repo) {
+		if rest := strings.TrimPrefix(command[m[1]:], "/"); rest != "" && !strings.ContainsRune(" \t\n\"'`;&|()<>", rune(rest[0])) {
+			continue
+		}
+		if repo := "https://github.com/" + owner + "/" + name; !slices.Contains(repos, repo) {
 			repos = append(repos, repo)
 		}
 	}
@@ -214,10 +279,11 @@ func newGitRemote(rs RunSpec, primary bool) (*GitRemote, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &GitRemote{repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir}
+	g := &GitRemote{repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir, pushTo: "origin"}
 	if !primary {
 		key, _ := repoKey(rs.Repo) // mirrorPath accepted it
 		g.standIn, g.xfer = ".hal/origins/"+key+".git", ".hal/xfer-"+strings.ReplaceAll(key, "/", "__")
+		g.pushTo = g.Repo()
 	}
 	return g, nil
 }
@@ -340,8 +406,21 @@ func (g *GitRemote) updateMirror(ctx context.Context) error {
 		_, err := g.hostGit(ctx, "", nil, "clone", "--bare", "--quiet", "--", g.repo, g.mirror)
 		return err
 	}
-	_, err := g.mirrorGit(ctx, "fetch", "--quiet", "--prune", "--force", g.repo, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
-	return err
+	if _, err := g.mirrorGit(ctx, "fetch", "--quiet", "--prune", "--force", g.repo, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+		return err
+	}
+	// A fetch leaves HEAD alone. The default branch may have changed on GitHub, and it is the branch Sync refuses to push.
+	out, err := g.hostGit(ctx, "", nil, "ls-remote", "--symref", g.repo, "HEAD")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if ref, ok := strings.CutPrefix(strings.TrimSuffix(line, "\tHEAD"), "ref: "); ok && strings.HasPrefix(ref, "refs/heads/") {
+			_, err = g.mirrorGit(ctx, "symbolic-ref", "HEAD", ref)
+			return err
+		}
+	}
+	return nil
 }
 
 // mirrorHeads maps the mirror's branches to their commits and reads its default branch.
@@ -713,7 +792,8 @@ func (g *GitRemote) Refresh(ctx context.Context, s Session) error {
 
 // Sync forwards what was pushed to the stand-in since the last sync to GitHub and returns one line per branch for
 // the agent. allow decides on the equivalent command line (`git push origin <branch>` or
-// `git push --force-with-lease origin <branch>`): a non-nil error refuses the push and its text is reported.
+// `git push --force-with-lease origin <branch>`; a repo added with Provision is named by its URL instead of origin):
+// a non-nil error refuses the push and its text is reported.
 func (g *GitRemote) Sync(ctx context.Context, s Session, allow func(command string) error) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -822,9 +902,9 @@ func (g *GitRemote) forward(ctx context.Context, s Session, b, old, sha string, 
 		_, err := g.mirrorGit(ctx, "merge-base", "--is-ancestor", old, sha)
 		forced = err != nil
 	}
-	cmd := "git push origin " + b
+	cmd := "git push " + g.pushTo + " " + b
 	if forced {
-		cmd = "git push --force-with-lease origin " + b
+		cmd = "git push --force-with-lease " + g.pushTo + " " + b
 	}
 	if err := allow(cmd); err != nil {
 		return "refused: " + oneLine(err.Error()), forced, false
