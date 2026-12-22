@@ -77,7 +77,7 @@ func (s *remoteSession) Exec(ctx context.Context, cmd string, stdin []byte, time
 	if s.inlineEnv {
 		script += envExports(s.env) + "\n"
 	}
-	if s.git != nil {
+	if s.git != nil && standIns(ctx) {
 		script += gitConfigExports(s.git.gitConfig(s.workdir))
 	}
 	res, err := s.run(ctx, script+cmd, stdin, timeout, MaxOutput)

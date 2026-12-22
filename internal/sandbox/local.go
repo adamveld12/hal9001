@@ -107,7 +107,7 @@ func (s *localSession) Exec(ctx context.Context, cmd string, stdin []byte, timeo
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd) //nolint:gosec // running the agent's command is the purpose of a sandbox
 	c.Dir = s.dir
 	c.Env = append(os.Environ(), envList(s.env)...)
-	if s.git != nil {
+	if s.git != nil && standIns(ctx) {
 		c.Env = appendGitConfig(c.Env, s.git.gitConfig(s.dir))
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

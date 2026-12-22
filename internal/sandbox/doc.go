@@ -67,9 +67,10 @@
 // without hooks, system or user config.
 //
 // GitOf returns the session's GitSet: the remote of Repo, if any, plus one for every repo added with
-// GitSet.Provision, whose stand-in is at <workdir>/.hal/origins/<repo>.git. Every command of the session runs with
-// url.<stand-in>.insteadOf entries in GIT_CONFIG_*, so git reaches the stand-in wherever the repo's URL is used.
-// GitHubRepos finds the https://github.com URLs of a command, for the caller to provision after the user agreed.
+// GitSet.Provision, whose stand-in is at <workdir>/.hal/origins/<repo>.git. A command whose context is marked with
+// WithStandIns runs with url.<stand-in>.insteadOf entries in GIT_CONFIG_*, so git reaches the stand-in wherever the
+// repo's URL is used; the caller marks only the commands it follows with Sync, and any other command reaches the URL
+// itself. GitHubRepos finds the https://github.com URLs of a command, for the caller to provision after the user agreed.
 //
 // The invariant: after every seed, Refresh and Sync the stand-in's refs/heads/* equal GitHub's branches as the host
 // last saw them, and GitRemote holds exactly that map. Anything else under refs/heads in the stand-in was pushed by
