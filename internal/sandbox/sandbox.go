@@ -22,8 +22,9 @@ type RunSpec struct {
 	// GitToken authenticates the clone (https remotes) and is not left in the environment or git config. With GitDir
 	// it stays on the host.
 	GitToken string
-	// GitDir is the host directory holding bare mirrors; when set with Repo, the host seeds the workdir through a
-	// stand-in origin and GitToken stays on the host. Empty clones inside the sandbox.
+	// GitDir is the host directory holding bare mirrors. When set, the host seeds the workdir with Repo through a
+	// stand-in origin, more repos can be added later (GitSet.Provision) and GitToken stays on the host. Empty clones
+	// inside the sandbox.
 	GitDir string
 	// Input is written to input.json in the workdir; nil writes nothing.
 	Input []byte

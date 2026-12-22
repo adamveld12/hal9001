@@ -108,7 +108,7 @@ func (s *localSession) Exec(ctx context.Context, cmd string, stdin []byte, timeo
 	c.Dir = s.dir
 	c.Env = append(os.Environ(), envList(s.env)...)
 	if s.git != nil {
-		c.Env = append(c.Env, s.git.environ(s.dir)...)
+		c.Env = appendGitConfig(c.Env, s.git.gitConfig(s.dir))
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }

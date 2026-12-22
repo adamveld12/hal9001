@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -171,7 +172,7 @@ type sandboxTools struct {
 	// seeded is the node's repo (seededRepo), which needs no approval; empty without one.
 	seeded string
 	gmu    sync.Mutex
-	// granted holds the repositories the user approved and hal fetched. It outlives a conversation's sandbox.
+	// granted holds the repositories the user approved fetching. It outlives a conversation's sandbox.
 	granted map[string]bool
 }
 
@@ -198,31 +199,30 @@ func (s *sandboxTools) ungranted(command string) []string {
 }
 
 // provision gives the sandbox a stand-in for each GitHub repository that command names and it lacks, when the user
-// approved the repository earlier or approved this call. It returns a line for the agent about each repository it
-// did not fetch.
+// approved the repository earlier or approved this call, which grants the repositories it names. It returns a line
+// for the agent about each repository it did not fetch.
 func (s *sandboxTools) provision(ctx context.Context, c Call, sess sandbox.Session, g *sandbox.GitSet, command string) []string {
+	approved := strings.HasPrefix(c.Approval, "approved")
 	var lines []string
 	for _, repo := range sandbox.GitHubRepos(command) {
-		if g.Has(repo) {
-			continue
-		}
 		s.gmu.Lock()
 		granted := repo == s.seeded || s.granted[repo]
+		if !granted && approved {
+			if s.granted == nil {
+				s.granted = map[string]bool{}
+			}
+			s.granted[repo], granted = true, true
+		}
 		s.gmu.Unlock()
-		if !granted && !strings.HasPrefix(c.Approval, "approved") {
+		switch {
+		case g.Has(repo):
+		case !granted:
 			lines = append(lines, "not fetched "+repo+": needs your approval")
-			continue
+		default:
+			if err := g.Provision(ctx, sess, repo); err != nil {
+				lines = append(lines, "fetch "+repo+" failed: "+err.Error())
+			}
 		}
-		if err := g.Provision(ctx, sess, repo); err != nil {
-			lines = append(lines, "fetch "+repo+" failed: "+err.Error())
-			continue
-		}
-		s.gmu.Lock()
-		if s.granted == nil {
-			s.granted = map[string]bool{}
-		}
-		s.granted[repo] = true
-		s.gmu.Unlock()
 	}
 	return lines
 }
@@ -399,8 +399,8 @@ func (s *sandboxTools) standInNote() string {
 	}
 	if s.remote {
 		note += " The sandbox has no GitHub credentials. To use a GitHub repository, write its full https URL in the command (for example " +
-			"`git clone https://github.com/OWNER/REPO`): the user approves each new repository, then hal fetches it and git in the sandbox reads " +
-			"and pushes it through a stand-in origin; "
+			"`git clone https://github.com/OWNER/REPO DIR`, into a new directory): the user approves each new repository, then hal fetches it and " +
+			"git in the sandbox reads and pushes it through a stand-in origin; "
 		if s.standIn != "" {
 			note += "pushes are forwarded as described above."
 		} else {
@@ -491,7 +491,8 @@ func (s *sandboxTools) shellPolicy(raw json.RawMessage) (Verdict, string) {
 		return VerdictDeny, fmt.Sprintf("shell command is denied by the %s sandbox policy: %s", s.name, d.Reason)
 	}
 	if fresh := s.ungranted(a.Command); len(fresh) > 0 {
-		return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command that names %s; hal will fetch it with your GitHub login and copy it into the sandbox (%s):\n\n%s",
+		return VerdictApprove, fmt.Sprintf("sandbox %s: run a shell command that names %s; hal will fetch it with your GitHub login and copy it into the sandbox, "+
+			"and from then on forward the branches the sandbox pushes to it, as the sandbox's shell policy allows (%s):\n\n%s",
 			s.name, strings.Join(fresh, ", "), d.Reason, a.Command)
 	}
 	if d.Action != "approve" {
@@ -552,7 +553,24 @@ var (
 	// pushWord finds a command line that visibly pushes. The user's approval of a command that does not say so
 	// cannot authorize a push it makes behind the scenes.
 	pushWord = regexp.MustCompile(`(?s)\bgit\b.*\bpush\b`)
+	// urlText is a URL in a command line; the word push in one (a repo name) does not make the command a push.
+	urlText = regexp.MustCompile(`https?://\S+`)
 )
+
+// approvesPush reports whether the user's approval of command covers the push command line push: command itself
+// pushes, and names every GitHub repository that push names.
+func approvesPush(command, push string) bool {
+	if !pushWord.MatchString(urlText.ReplaceAllString(command, " ")) {
+		return false
+	}
+	named := sandbox.GitHubRepos(command)
+	for _, repo := range sandbox.GitHubRepos(push) {
+		if !slices.Contains(named, repo) {
+			return false
+		}
+	}
+	return true
+}
 
 // session is the sandbox session a call uses. A conversation's lease can replace its sandbox between calls, so the
 // stand-in remote is resolved on the session of each call.
@@ -563,8 +581,9 @@ func (s *sandboxTools) session(ctx context.Context) (sandbox.Session, error) {
 	return s.sess, nil
 }
 
-// allowPush decides, under the shell policy, on a push of the stand-in that command made. A policy that asks for
-// approval is satisfied only by the user's approval of a command line that itself pushes.
+// allowPush decides, under the shell policy, on a push of a stand-in that command made. A policy that asks for
+// approval is satisfied only by the user's approval of a command line that itself pushes, to the same repository
+// when the push names one (approvesPush).
 func (s *sandboxTools) allowPush(c Call, command string) func(string) error {
 	return func(push string) error {
 		d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": push})
@@ -572,7 +591,7 @@ func (s *sandboxTools) allowPush(c Call, command string) func(string) error {
 		case spec.RuleDeny:
 			return fmt.Errorf("denied by the %s sandbox policy: %s", s.name, d.Reason)
 		case spec.RuleApprove:
-			if strings.HasPrefix(c.Approval, "approved") && pushWord.MatchString(command) {
+			if strings.HasPrefix(c.Approval, "approved") && approvesPush(command, push) {
 				return nil
 			}
 			return fmt.Errorf("the %s sandbox policy asks for approval of `%s`; run exactly that command so the user can approve it", s.name, push)

@@ -78,13 +78,7 @@ func (s *remoteSession) Exec(ctx context.Context, cmd string, stdin []byte, time
 		script += envExports(s.env) + "\n"
 	}
 	if s.git != nil {
-		if env := s.git.environ(s.workdir); len(env) > 0 {
-			script += "export"
-			for _, kv := range env {
-				script += " " + shQuote(kv)
-			}
-			script += "\n"
-		}
+		script += gitConfigExports(s.git.gitConfig(s.workdir))
 	}
 	res, err := s.run(ctx, script+cmd, stdin, timeout, MaxOutput)
 	if err != nil {

@@ -148,3 +148,30 @@ func TestShellAsksBeforeFetchingARepo(t *testing.T) {
 		t.Errorf("policy of an approved repo = %v, want allow", v)
 	}
 }
+
+func TestApprovedPushCoversOnlyTheRepoItNames(t *testing.T) {
+	cfg := spec.DefaultSandbox(spec.SandboxLocal)
+	cfg.Approval = spec.ApprovalRules
+	cfg.Rules.Shell = []spec.SandboxShellRule{{Match: `git push`, Action: spec.RuleApprove}, {Match: `.`, Action: spec.RuleAuto}}
+	policy, err := sandbox.NewPolicy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sandboxTools{name: "docker", policy: policy, remote: true}
+	approved := Call{Approval: "approved by user"}
+	const toRepo = "git push https://github.com/o/r feature"
+	for _, tc := range []struct {
+		command, push string
+		allowed       bool
+	}{
+		{toRepo, toRepo, true},
+		{"cd c && git push origin feature", toRepo, false},
+		{"git push https://github.com/o/other feature", toRepo, false},
+		{"git clone https://github.com/o/push-tools x", "git push origin feature", false},
+		{"git push origin feature", "git push origin feature", true},
+	} {
+		if err := st.allowPush(approved, tc.command)(tc.push); (err == nil) != tc.allowed {
+			t.Errorf("approved %q, push %q: err = %v, want allowed = %v", tc.command, tc.push, err, tc.allowed)
+		}
+	}
+}

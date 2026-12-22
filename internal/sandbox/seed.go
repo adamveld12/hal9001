@@ -150,12 +150,12 @@ grep -qxF '.hal/' .git/info/exclude 2>/dev/null || echo '.hal/' >> .git/info/exc
 }
 
 // prepareStandIn creates the stand-in of g in the sandbox, or brings an existing one up to date. The caller holds g.mu.
-func (g *GitRemote) prepareStandIn(ctx context.Context, s Session, log RunLog) error {
+func (g *GitRemote) prepareStandIn(ctx context.Context, s Session) error {
 	res, err := runSandbox(ctx, s, "if [ -d "+g.standIn+" ]; then echo present; else echo missing; fi\n")
 	if err != nil {
 		return err
 	}
-	return g.syncStandIn(ctx, s, log, strings.TrimSpace(res.Stdout) == "present")
+	return g.syncStandIn(ctx, s, nil, strings.TrimSpace(res.Stdout) == "present")
 }
 
 // syncStandIn sets the branches of an existing stand-in (present) to GitHub's, dropping what an earlier session left
