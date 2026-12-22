@@ -52,6 +52,13 @@ func seed(ctx context.Context, s Session, rs RunSpec) error {
 			err = seedFromHost(ctx, s, rs)
 		} else {
 			stderr, err = cloneInSandbox(ctx, s, rs)
+			// GitHub refused the kept token: clone once more when the user has another by now.
+			if err != nil && rs.GitTokens != nil && authFailure(stderr) {
+				if fresh := rs.GitTokens.Renew(ctx, rs.GitToken); fresh != rs.GitToken {
+					rs.GitToken = fresh
+					stderr, err = cloneInSandbox(ctx, s, rs)
+				}
+			}
 		}
 		if err != nil {
 			stderr, _ = CapText(stderr, LogOutputLimit)

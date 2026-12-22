@@ -22,9 +22,10 @@ type RunSpec struct {
 	// GitToken authenticates the clone (https remotes) and is not left in the environment or git config. With GitDir
 	// it stays on the host.
 	GitToken string
-	// GitTokenSource returns the token for repos fetched after seeding (GitSet.Provision), asked on the first such
-	// fetch, so that opening a session that never fetches one does not look it up. Nil means GitToken.
-	GitTokenSource func(ctx context.Context) string
+	// GitTokens, with GitDir, is where the host gets the token for repos fetched after seeding (GitSet.Provision),
+	// so that opening a session that never fetches one does not look it up, and a new token when GitHub rejected the
+	// one in use. Nil means GitToken only.
+	GitTokens *TokenCache
 	// GitDir is the host directory holding bare mirrors. When set, the host seeds the workdir with Repo through a
 	// stand-in origin, more repos can be added later (GitSet.Provision) and GitToken stays on the host. Empty clones
 	// inside the sandbox.

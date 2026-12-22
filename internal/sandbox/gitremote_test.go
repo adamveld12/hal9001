@@ -571,7 +571,7 @@ func TestProvisionAsksForTheTokenOnce(t *testing.T) {
 	backend, _ := newLocal(t, spec.LifecyclePerRun, Env{})
 	calls := 0
 	// No answer is an answer too: a public repo needs no token.
-	s := prepare(t, backend, t.TempDir(), RunSpec{RunID: "r1", GitTokenSource: func(context.Context) string { calls++; return "" }})
+	s := prepare(t, backend, t.TempDir(), RunSpec{RunID: "r1", GitTokens: NewTokenCache(func(context.Context) string { calls++; return "" })})
 	if calls != 0 {
 		t.Fatalf("opening the session asked for the token %d times", calls)
 	}
@@ -579,6 +579,38 @@ func TestProvisionAsksForTheTokenOnce(t *testing.T) {
 	provision(t, s, b.bare)
 	if calls != 1 {
 		t.Errorf("two repos asked for the token %d times, want 1", calls)
+	}
+}
+
+func TestRejectedTokenIsLookedUpAgain(t *testing.T) {
+	ctx := context.Background()
+	calls := 0
+	tokens := NewTokenCache(func(context.Context) string { calls++; return "tok" + string(rune('0'+calls)) })
+	const repo = "https://github.com/o/r"
+	const refused = "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r/'"
+	g := &GitRemote{repo: repo, token: tokens.Token(ctx), tokens: tokens}
+	if tokens.Token(ctx) != "tok1" || calls != 1 {
+		t.Fatalf("token %q after %d lookups, want the first answer kept", tokens.Token(ctx), calls)
+	}
+	if g.renewToken(ctx, "fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com") || calls != 1 {
+		t.Error("a failure that is not about credentials looked the token up again")
+	}
+	if !g.renewToken(ctx, refused) || g.token != "tok2" {
+		t.Errorf("after a refusal the token is %q, want a new one", g.token)
+	}
+	// Another remote still holds the refused token: it gets the new one without asking again.
+	other := &GitRemote{repo: repo, token: "tok1", tokens: tokens}
+	if !other.renewToken(ctx, refused) || other.token != "tok2" || calls != 2 {
+		t.Errorf("second remote: token %q after %d lookups, want tok2 after 2", other.token, calls)
+	}
+	// The user has no other token: the command is not run again.
+	same := NewTokenCache(func(context.Context) string { return "tok" })
+	if (&GitRemote{repo: repo, token: same.Token(ctx), tokens: same}).renewToken(ctx, refused) {
+		t.Error("the same token counts as a new one")
+	}
+	// Only github.com gets the token, so no other host can have refused it.
+	if (&GitRemote{repo: "https://example.com/o/r", token: "tok1", tokens: tokens}).renewToken(ctx, refused) || calls != 2 {
+		t.Error("a refusal of another host looked the token up again")
 	}
 }
 

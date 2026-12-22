@@ -47,7 +47,9 @@ type GitRemote struct {
 	pushTo string
 	// spellings are the NormalizeRepo forms of repo, in exact case, that commands used. Git matches insteadOf
 	// case-sensitively, so each needs its own entry. Guarded by GitSet.mu once the remote is in a set.
-	spellings     []string
+	spellings []string
+	// tokens, when set, gives a new token after GitHub rejected token (renewToken).
+	tokens        *TokenCache
 	defaultBranch string
 	// known maps branch to commit: the branches of GitHub as the host last saw them, which is also what the stand-in's
 	// branches were set to. Whatever else the stand-in holds under refs/heads was pushed by the agent since.
@@ -57,17 +59,17 @@ type GitRemote struct {
 
 // GitSet is the stand-in remotes of one session and what the host needs to add more.
 type GitSet struct {
-	dir, token, runID string                       // RunSpec.GitDir, GitToken, RunID
-	tokenSource       func(context.Context) string // RunSpec.GitTokenSource; nil once it was asked
-	provMu            sync.Mutex                   // serializes Provision, guards token and tokenSource
-	mu                sync.Mutex                   // guards remotes and leftovers; never held while running a command
+	dir, token, runID string      // RunSpec.GitDir, GitToken, RunID
+	tokens            *TokenCache // RunSpec.GitTokens
+	provMu            sync.Mutex  // serializes Provision
+	mu                sync.Mutex  // guards remotes and leftovers; never held while running a command
 	remotes           []*GitRemote
 	// leftovers are the GitHub repos with a stand-in in the workdir from an earlier session (findLeftovers).
 	leftovers []string
 }
 
 func newGitSet(rs RunSpec) *GitSet {
-	return &GitSet{dir: rs.GitDir, token: rs.GitToken, tokenSource: rs.GitTokenSource, runID: rs.RunID}
+	return &GitSet{dir: rs.GitDir, token: rs.GitToken, tokens: rs.GitTokens, runID: rs.RunID}
 }
 
 func (gs *GitSet) snapshot() []*GitRemote {
@@ -183,11 +185,11 @@ func (gs *GitSet) Provision(ctx context.Context, s Session, repo string) error {
 	if gs.alias(repo) {
 		return nil
 	}
-	if gs.token == "" && gs.tokenSource != nil {
-		// The answer is kept for the whole session, so cancelling this one call must not decide it.
-		gs.token, gs.tokenSource = gs.tokenSource(context.WithoutCancel(ctx)), nil
+	token := gs.token
+	if gs.tokens != nil {
+		token = gs.tokens.Token(ctx)
 	}
-	g, err := newGitRemote(RunSpec{Repo: repo, GitDir: gs.dir, GitToken: gs.token, RunID: gs.runID}, false)
+	g, err := newGitRemote(RunSpec{Repo: repo, GitDir: gs.dir, GitToken: token, GitTokens: gs.tokens, RunID: gs.runID}, false)
 	if err != nil {
 		return err
 	}
@@ -386,7 +388,7 @@ func newGitRemote(rs RunSpec, primary bool) (*GitRemote, error) {
 		return nil, err
 	}
 	g := &GitRemote{
-		repo: rs.Repo, token: rs.GitToken, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir, pushTo: "origin",
+		repo: rs.Repo, token: rs.GitToken, tokens: rs.GitTokens, mirror: mirror, id: rs.RunID, standIn: standInDir, xfer: xferDir, pushTo: "origin",
 		spellings: []string{NormalizeRepo(CleanRepo(rs.Repo))},
 	}
 	if !primary {
@@ -462,9 +464,33 @@ func (g *GitRemote) redact(s string) string {
 	return strings.NewReplacer(g.token, Redacted, cred, Redacted).Replace(s)
 }
 
-// hostGit runs git on the host in dir ("" for the current directory) and returns its stdout. Only here the token is
-// handed to git, as a transient config entry of the process.
+// hostGit runs git on the host in dir ("" for the current directory) and returns its stdout. A command that GitHub
+// refused for its credentials runs once more when the user has another token by now. The caller holds g.mu.
 func (g *GitRemote) hostGit(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.hostGitOnce(ctx, dir, stdin, args...)
+	var he *hostError
+	if errors.As(err, &he) && g.renewToken(ctx, he.message) {
+		return g.hostGitOnce(ctx, dir, stdin, args...)
+	}
+	return out, err
+}
+
+// renewToken replaces a token that GitHub rejected (message is git's error) by the one the user has now. It reports
+// whether the token changed.
+func (g *GitRemote) renewToken(ctx context.Context, message string) bool {
+	if g.tokens == nil || !g.credentialed() || !authFailure(message) {
+		return false
+	}
+	fresh := g.tokens.Renew(ctx, g.token)
+	if fresh == g.token {
+		return false
+	}
+	g.token = fresh
+	return true
+}
+
+// hostGitOnce runs git on the host. Only here the token is handed to git, as a transient config entry of the process.
+func (g *GitRemote) hostGitOnce(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
 	args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // the arguments are built by this package
 	cmd.Dir = dir
