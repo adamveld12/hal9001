@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.40",
-  "build": 40,
-  "commit": "63221f69264447bb4f0bf57bf58e3a50e3299448",
-  "published_at": "2026-12-22T23:35:51Z",
+  "version": "0.1.42",
+  "build": 42,
+  "commit": "609ba6b15e17b9b5f11637f6d7af4a9b5f5f0cd5",
+  "published_at": "2026-12-22T23:38:36Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.40/HAL9001-0.1.40.app.zip",
-  "size": 29105943,
-  "sha256": "d72f1a62f9b5b24dc8c070369e3ef26bbd6e776d99c94dab6d40968ce7cb38b7",
-  "signature": "q9KnJex477MhOIEl5zMh/sj9v7O5fQ4Vdf9E2vDDDoH1uI+ZLkbix4VRGh5uiqCmMRLbF8ONsaHNmAKJN/tZDA==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.40",
-  "notes": "## Changes\n\n- fix: tighten on-demand repo approval, push checks and git settings (63221f6)\n- feat: fetch GitHub repos on demand for remote sandboxes (5c1d425)\n\nCommit: 63221f69264447bb4f0bf57bf58e3a50e3299448\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.42/HAL9001-0.1.42.app.zip",
+  "size": 29107893,
+  "sha256": "3b6d5ccab8a139800c90c7d7f1d7003783a2fe779d54a24a87ad225d413a70e9",
+  "signature": "kl4LMNkZjK8u4jHVt8Ezq+3GdFpCR2zT7RUjqleqikt3FKEYn0o6fFAgraZXLmFY9HjdO7ZgK28zZleSJN80Aw==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.42",
+  "notes": "## Changes\n\n- fix: look up the GitHub token for on-demand repos only when one is fetched (609ba6b)\n- fix: rewrite git URLs to stand-ins only for the shell tool's commands (8001d15)\n\nCommit: 609ba6b15e17b9b5f11637f6d7af4a9b5f5f0cd5\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
