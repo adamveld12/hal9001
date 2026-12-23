@@ -198,7 +198,13 @@ func TestRunChecksTheConfiguredFeedForTheOverriddenBuild(t *testing.T) {
 	t.Setenv(update.EnvCurrent, "dev.hal9001:0.1.5:5")
 	t.Setenv(update.EnvFeedURL, feed.URL)
 
-	r := start(t, t.TempDir())
+	// A home that has a config.yaml is not seeded. The starter demo flow runs as soon as the daemon starts, so
+	// whether the check below saw its runs would depend on timing.
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := start(t, home)
 	var st update.Status
 	r.json(t, http.MethodPost, "/api/update/check", &st)
 	if !st.Enabled || st.State != update.StateAvailable || st.Latest == nil || st.Latest.Build != 9 || st.Channel != "stable" || st.Busy.RunningRuns != 0 {
