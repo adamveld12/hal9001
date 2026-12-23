@@ -26,6 +26,11 @@ export type State = {
 	toastTimer: TimerHandle?,
 	urlError: string?,
 	status: number,
+	-- Guards a/d/c against a held key: ignored until `quietUntil`, and on an approval reached by
+	-- auto-advance until it has been on screen a while.
+	quietUntil: number,
+	advancedTo: string?,
+	shownAt: number?,
 }
 
 return {}

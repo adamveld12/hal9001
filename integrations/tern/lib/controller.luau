@@ -14,6 +14,7 @@ local view = require("./view")
 type State = state_.State
 
 local TOAST_MS = 10000
+local GUARD_MS = 1000
 
 local runs: { [number]: State } = {}
 -- The URL each block's cursor and drafts belong to.
@@ -245,6 +246,7 @@ local function decide(state: State, action: approval.Action)
 			if state.open == key then
 				if next then
 					open(state, next)
+					state.advancedTo, state.shownAt = next, nil
 				else
 					resetDrafts(state)
 				end
@@ -351,6 +353,20 @@ local function move(state: State, delta: number)
 	state.cursor, state.cursorAt = keys[to], to
 end
 
+-- A terminal key carries no repeat flag and a decision moves on to the next approval, so a held a/d/c
+-- would decide the whole queue. Clicks are not guarded.
+local function decideByKey(state: State, action: approval.Action): boolean
+	local now = tern.now()
+	local shownAt = state.shownAt
+	local held = now < state.quietUntil
+		or (state.open == state.advancedTo and (shownAt == nil or now - shownAt < GUARD_MS))
+	state.quietUntil = now + GUARD_MS
+	if not held then
+		decide(state, action)
+	end
+	return not held
+end
+
 local function fieldKey(state: State, name: string, key: Key, cx: BlockCx): boolean
 	local field = state.fields[name]
 	local command = key.ctrl or key.meta
@@ -421,11 +437,11 @@ local function handleKey(state: State, key: Key, cx: BlockCx): boolean
 	elseif key.shift then
 		return false
 	elseif name == "a" then
-		decide(state, "approve")
+		return decideByKey(state, "approve")
 	elseif name == "d" then
-		decide(state, "deny")
+		return decideByKey(state, "deny")
 	elseif name == "c" then
-		decide(state, "deny_stop")
+		return decideByKey(state, "deny_stop")
 	elseif name == "x" then
 		state.selecting = true
 		select(state, state.cursor)
@@ -686,6 +702,7 @@ local def: BlockDef<State> = {
 			selecting = false,
 			selected = {},
 			status = 0,
+			quietUntil = 0,
 		}
 		runs[cx.pane] = state
 		urlOf[state] = store.url

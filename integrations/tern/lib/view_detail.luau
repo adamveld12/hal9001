@@ -377,6 +377,9 @@ function detail.render(state: State): Node
 	if data == nil then
 		table.insert(out, w.line("loading", store.missing[key] or "Loading…", "muted"))
 	elseif kind == "approval" then
+		if key == state.advancedTo then
+			state.shownAt = state.shownAt or tern.now()
+		end
 		approvalHead(data, out)
 		approvalBody(state, data, out)
 		approvalActions(state, data, out)

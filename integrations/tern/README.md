@@ -32,7 +32,8 @@ trust the connection, as localhost or by your Tailscale identity.
 | `o` | Open in hal's web UI |
 | `⌘⏎` / `Ctrl+Enter` | Send the reply |
 
-Decisions are not confirmed first.
+Decisions are not confirmed first. So that a held key decides only one approval, `a`, `d` and `c` wait for a second
+without them, and for a second on an approval reached by auto-advance.
 
 ## Limits
 
