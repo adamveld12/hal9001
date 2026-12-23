@@ -496,6 +496,25 @@ local function parseDestination(ctx: Inline, closeBracket: number): (string?, st
 	return dest, dest, close
 end
 
+-- Tern links a bare file:// address, which opens a local file on a click. A word joiner after the
+-- scheme name stops that without changing what is shown. One inside a web address is left alone.
+local function defuseFileLinks(s: string): string
+	if string.find(s, "[Ff][Ii][Ll][Ee]://") == nil then
+		return s
+	end
+	return (
+		string.gsub(s, "%S+", function(word: string): string
+			local lower = string.lower(word)
+			local file = string.find(lower, "file://", 1, true)
+			local web = string.find(lower, "https?://") or string.find(lower, "www.", 1, true)
+			if file == nil or (web ~= nil and web < file) then
+				return word
+			end
+			return (string.gsub(word, "([Ff][Ii][Ll][Ee])://", "%1\u{2060}://"))
+		end)
+	)
+end
+
 -- One block of text outside code fences: rewrites images and links that could be dangerous.
 local function sanitiseInline(p: string): string
 	local n = #p
@@ -519,11 +538,11 @@ local function sanitiseInline(p: string): string
 	while pos <= n do
 		local a = string.find(p, "[%[%]\\`!<]", pos)
 		if a == nil then
-			table.insert(out, string.sub(p, pos))
+			table.insert(out, defuseFileLinks(string.sub(p, pos)))
 			break
 		end
 		if a > pos then
-			table.insert(out, string.sub(p, pos, a - 1))
+			table.insert(out, defuseFileLinks(string.sub(p, pos, a - 1)))
 		end
 		local c = string.byte(p, a)
 		pos = a + 1
@@ -629,12 +648,13 @@ local function definitionTarget(rest: string): (string?, boolean)
 	return url, true
 end
 
--- Makes untrusted Markdown safe to render: images become links, raw HTML is shown as text, and link,
+-- Makes untrusted Markdown safe to render: images become links, raw HTML is shown as text, link,
 -- autolink and reference definition targets other than https?:// and mailto: are removed (the link
--- keeps its label text; a definition line is dropped). Fenced code blocks and inline code spans are
--- left untouched, as is all other text. Linear in the input size.
+-- keeps its label text; a definition line is dropped), and bare file:// addresses stop being links.
+-- Fenced code blocks and inline code spans are left untouched, as is all other text. Linear in the
+-- input size.
 function text.safeMarkdown(s: string): string
-	if string.find(s, "[%[<]") == nil then
+	if string.find(s, "[%[<]") == nil and string.find(s, "[Ff][Ii][Ll][Ee]://") == nil then
 		return s
 	end
 	local out: { string } = {}

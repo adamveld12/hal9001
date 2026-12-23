@@ -40,7 +40,4 @@ without them, and for a second on an approval reached by auto-advance.
 - At most 1000 pending approvals and 1000 unarchived notes are loaded. There are no filters beyond All, Approvals
   and Notes, no search, no history of decided approvals and no permanent delete.
 - Traces, runs, conversations and agent chats open in the web UI only.
-- An editable JSON field whose value holds `null` object members is shown without them, and editing that field drops
-  them.
-- Images in Markdown become links and raw HTML is shown as text. A bare `file://` address in Markdown is still
-  clickable.
+- Images in Markdown become links and raw HTML is shown as text.
