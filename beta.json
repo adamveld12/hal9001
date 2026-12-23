@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.46",
-  "build": 46,
-  "commit": "fcf37d72a13177578272b1a2fe04ed44006880bd",
-  "published_at": "2026-12-23T00:09:16Z",
+  "version": "0.1.47",
+  "build": 47,
+  "commit": "840c09d4f830986f746b7e397d16953586ce12a8",
+  "published_at": "2026-12-23T01:02:13Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.46/HAL9001-0.1.46.app.zip",
-  "size": 29126651,
-  "sha256": "55ae142cfb52adde48ce53160352f52535eb8e14c60471d8ea05f25ea34382e6",
-  "signature": "oxGPysoGYwNsP2rSUA23vokjZ+0kqy4D3Qek4zo8NfifvZPTeRAjfVMbJ05KUCOAeLxH9N7QEnuIj9v4D1HzBw==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.46",
-  "notes": "## Changes\n\n- fix: treat GitHub repo names case-insensitively (fcf37d7)\n- fix: ask again for stand-ins left in a persistent workdir (afa980f)\n- fix: require a separate approval before pushing to a repo fetched on demand (540b5c5)\n\nCommit: fcf37d72a13177578272b1a2fe04ed44006880bd\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.47/HAL9001-0.1.47.app.zip",
+  "size": 29131523,
+  "sha256": "56bf1f0e36b3cf20ef50aac5a894a4ac5cb24e5ef0c739aa522df41f68bacc05",
+  "signature": "//SwhiBZavZoa0czuSHSc2J12ZiD9EZGMSOvRHqNEy1cLyHK3AI/GQnJr7pRz+V1kVvtSLc6brzg6NvBIYlkAQ==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.47",
+  "notes": "## Changes\n\n- feat: keep the GitHub token across sandboxes until GitHub rejects it (840c09d)\n\nCommit: 840c09d4f830986f746b7e397d16953586ce12a8\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
