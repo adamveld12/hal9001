@@ -1,0 +1,12 @@
+schema = 1
+id = "hal9001"
+name = "hal9001"
+version = "0.1.0"
+description = "hal9001's pending approvals and inbox notes in one block."
+icon = "inbox"
+host = "host.luau"
+styles = ["styles/hal.css"]
+
+[[blocks]]
+id = "inbox"
+title = "hal"

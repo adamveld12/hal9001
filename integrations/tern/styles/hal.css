@@ -1,0 +1,46 @@
+/* Scoped to hal9001 roles; colours come from Tern's theme variables. */
+
+[data-role='hal.app'] {
+	height: 100%;
+	padding: 8px 10px;
+}
+
+[data-role='hal.bar'],
+[data-role='hal.badges'],
+[data-role='hal.actions'] {
+	align-items: center;
+	row-gap: 6px;
+}
+
+[data-role='hal.notice'],
+[data-role='hal.toast'],
+[data-role='hal.bulk'] {
+	align-items: center;
+	padding: 6px 10px;
+	border-radius: var(--r-ctl);
+	background: var(--fill-2);
+}
+
+[data-role='hal.notice'][data-tone='error'] {
+	background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
+[data-role='hal.notice'][data-tone='success'] {
+	background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+[data-role='hal.detail'] {
+	padding: 4px 12px 24px;
+}
+
+[data-role='hal.state'] {
+	margin: 12vh auto 0;
+	padding: 0 16px;
+	max-width: 560px;
+}
+
+[data-role='hal.held'] {
+	padding: 6px 10px;
+	border-radius: var(--r-ctl);
+	background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
