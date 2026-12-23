@@ -1,0 +1,45 @@
+# hal in Tern
+
+A [Tern](https://tern.sh) plugin with one block, `hal`: pending approvals and inbox notes in one list, with the
+detail beside it (or in its place in a narrow pane). It is a client of hal's REST API and keeps no data of its own.
+
+## Install
+
+```sh
+tern plugin link /path/to/hal9001/integrations/tern
+```
+
+Then open "New hal block" from the palette. The optional **hal inbox** widget (palette › Edit widgets…) shows the
+pending and unread counts, also while no block is open.
+
+## URL
+
+The block talks to `http://localhost:9001`. Click the address at the top right to change it. `https` works with any
+host; `http` only with `localhost`, `127.0.0.1` and `[::1]`. The plugin stores and sends no credentials: hal has to
+trust the connection, as localhost or by your Tailscale identity.
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| `j` `k`, arrows | Move in the list |
+| `Enter` | Open the selected item |
+| `Esc` | Leave a text field, else close the detail |
+| `e` `s` `u` | Archive, star, mark read or unread (notes) |
+| `x` | Select the note for bulk archive or mark read |
+| `a` `d` `c` | Approve, deny, deny and stop, only with that approval's detail open and no field focused |
+| `r` | Reload and reconnect |
+| `o` | Open in hal's web UI |
+| `⌘⏎` / `Ctrl+Enter` | Send the reply |
+
+Decisions are not confirmed first.
+
+## Limits
+
+- At most 1000 pending approvals and 1000 unarchived notes are loaded. There are no filters beyond All, Approvals
+  and Notes, no search, no history of decided approvals and no permanent delete.
+- Traces, runs, conversations and agent chats open in the web UI only.
+- An editable JSON field whose value holds `null` object members is shown without them, and editing that field drops
+  them.
+- Images in Markdown become links and raw HTML is shown as text. A bare `file://` address in Markdown is still
+  clickable.
