@@ -225,9 +225,8 @@ func TestPushingAFetchedRepoNeedsItsOwnApproval(t *testing.T) {
 	if st.sensitiveShell(raw) == "" {
 		t.Error("the first push is not sensitive: auto approval mode would not ask")
 	}
-	if err := st.allowPush(approved, push)(push); err != nil {
-		t.Fatalf("approved push: %v", err)
-	}
+	// The approval grants the repo even when the approved command had nothing new to push.
+	st.allowPush(approved, push)
 	if err := st.allowPush(auto, "cd c && git push origin feature")(push); err != nil {
 		t.Errorf("later push to the approved repo: %v", err)
 	}

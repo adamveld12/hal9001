@@ -298,24 +298,29 @@ func (s *sandboxTools) ungrantedPush(command string) []string {
 	return fresh
 }
 
-// grantPush requires the user's approval, once, for each repository that push names by URL (one added on demand):
-// approving its fetch does not let the sandbox push to it.
-func (s *sandboxTools) grantPush(c Call, command, push string) error {
+// grantPushes records the user's approval of command, which visibly pushes to the repositories it names: from now
+// on pushes to them follow the shell policy, whether or not this command had anything to push.
+func (s *sandboxTools) grantPushes(command string) {
 	s.gmu.Lock()
 	defer s.gmu.Unlock()
-	for _, repo := range sandbox.GitHubRepos(push) {
-		id := sandbox.RepoID(repo)
-		if s.pushGranted[id] {
-			continue
-		}
-		if !strings.HasPrefix(c.Approval, "approved") || !approvesPush(command, push) {
-			// The command comes first: the git result line cuts off the end of a long message.
-			return fmt.Errorf("run exactly `%s` so the user can approve it: pushing to %s needs the user's approval once", push, repo)
-		}
+	for _, repo := range pushRepos(command) {
 		if s.pushGranted == nil {
 			s.pushGranted = map[string]bool{}
 		}
-		s.pushGranted[id] = true
+		s.pushGranted[sandbox.RepoID(repo)] = true
+	}
+}
+
+// pushGrant requires the user's approval, once, for each repository that push names by URL (one added on demand):
+// approving its fetch does not let the sandbox push to it.
+func (s *sandboxTools) pushGrant(push string) error {
+	s.gmu.Lock()
+	defer s.gmu.Unlock()
+	for _, repo := range sandbox.GitHubRepos(push) {
+		if !s.pushGranted[sandbox.RepoID(repo)] {
+			// The command comes first: the git result line cuts off the end of a long message.
+			return fmt.Errorf("run exactly `%s` so the user can approve it: pushing to %s needs the user's approval once", push, repo)
+		}
 	}
 	return nil
 }
@@ -714,12 +719,16 @@ func (s *sandboxTools) session(ctx context.Context) (sandbox.Session, error) {
 	return s.sess, nil
 }
 
-// allowPush decides on a push of a stand-in that command made: the repository must be granted (grantPush), then the
-// shell policy applies. A policy that asks for approval is satisfied only by the user's approval of a command line
-// that itself pushes, to the same repository when the push names one (approvesPush).
+// allowPush decides on a push of a stand-in that command made: the repository must be granted (pushGrant), which the
+// user's approval of command does for the repositories it pushes to; then the shell policy applies. A policy that
+// asks for approval is satisfied only by the user's approval of a command line that itself pushes, to the same
+// repository when the push names one (approvesPush).
 func (s *sandboxTools) allowPush(c Call, command string) func(string) error {
+	if strings.HasPrefix(c.Approval, "approved") {
+		s.grantPushes(command)
+	}
 	return func(push string) error {
-		if err := s.grantPush(c, command, push); err != nil {
+		if err := s.pushGrant(push); err != nil {
 			return err
 		}
 		d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": push})
