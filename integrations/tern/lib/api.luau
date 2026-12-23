@@ -25,8 +25,15 @@ local function failure(r: FetchResult): Err
 	return { kind = kind, message = message }
 end
 
--- `body` is raw JSON; hal wants a JSON content type on every request that is not a GET.
-function api.request(base: string, method: string, path: string, body: string?, cb: (data: any, err: Err?) -> ())
+-- `body` is raw JSON; hal wants a JSON content type on every request that is not a GET. On success
+-- `cb` also gets the response text.
+function api.request(
+	base: string,
+	method: string,
+	path: string,
+	body: string?,
+	cb: (data: any, err: Err?, response: string?) -> ()
+)
 	local headers: { [string]: string } = { Accept = "application/json" }
 	local payload = body
 	if method ~= "GET" then
@@ -40,7 +47,7 @@ function api.request(base: string, method: string, path: string, body: string?, 
 		end
 		local ok, data = pcall(tern.json.decode, r.body)
 		if ok then
-			cb(data, nil)
+			cb(data, nil, r.body)
 		else
 			cb(nil, { kind = "error", message = "hal sent a response that is not JSON. Is this URL hal?" })
 		end

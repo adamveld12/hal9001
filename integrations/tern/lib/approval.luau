@@ -2,6 +2,7 @@
 -- The web card's rules (web/src/pages/approvals): which actions are offered, what a decision sends,
 -- how edits are parsed and how an approval reads.
 
+local rawjson = require("./rawjson")
 local times = require("./times")
 
 export type Approval = { [string]: any }
@@ -48,37 +49,44 @@ end
 
 -- ─── Edits ──────────────────────────────────────────────────────────────────
 
-local function encode(value: any): string
-	return tern.json.encode(if value == nil then tern.json.null else value)
+-- A value as its box shows it: a string as itself, anything else as the JSON hal sent.
+local function boxText(raw: string): string
+	return if string.sub(raw, 1, 1) == '"' then tern.json.decode(raw) else rawjson.pretty(raw)
 end
 
-function approval.draftText(value: any): string
-	if type(value) == "string" then
-		return value
+-- Adds the texts of `editable` and `edits` to a decoded approval, taken from the response it came in.
+function approval.attachText(a: Approval, response: string)
+	local top = rawjson.members(response)
+	local editable: { [string]: string } = {}
+	for _, element in rawjson.elements(top.editable or "") do
+		local entry = rawjson.members(element)
+		editable[tern.json.decode(entry.key)] = boxText(entry.value)
 	end
-	return tern.json.encode(if value == nil then tern.json.null else value, true)
+	local edits: { [string]: { before: string, after: string } } = {}
+	for path, raw in rawjson.members(top.edits or "") do
+		local change = rawjson.members(raw)
+		edits[path] = { before = boxText(change.before), after = boxText(change.after) }
+	end
+	a.editableText, a.editsText = editable, edits
 end
 
--- The `edits` object as raw JSON, or nil when no box differs from its current value. Each value is the
--- text as typed, so nulls and empty arrays survive. `bad` lists paths whose JSON box does not parse.
-function approval.edits(editable: { any }, draft: (key: string) -> string?): (string?, { string })
+-- The `edits` object as raw JSON, or nil when no box differs from the text it showed. Each value is
+-- the text as typed, so nulls and large integers survive. `bad` lists paths whose JSON does not parse.
+function approval.edits(a: Approval, draft: (key: string) -> string?): (string?, { string })
 	local members: { string } = {}
 	local bad: { string } = {}
-	for _, entry in editable do
-		local key, value = entry.key, entry.value
+	for _, entry in a.editable do
+		local key = entry.key
 		local typed = draft(key)
-		if typed == nil or typed == approval.draftText(value) then
+		if typed == nil or typed == a.editableText[key] then
 			continue
 		end
-		if type(value) == "string" then
+		if type(entry.value) == "string" then
 			table.insert(members, `{tern.json.encode(key)}:{tern.json.encode(typed)}`)
-			continue
-		end
-		local ok, parsed = pcall(tern.json.decode, typed)
-		if not ok then
-			table.insert(bad, key)
-		elseif encode(parsed) ~= encode(value) then
+		elseif pcall(tern.json.decode, typed) then
 			table.insert(members, `{tern.json.encode(key)}:{typed}`)
+		else
+			table.insert(bad, key)
 		end
 	end
 	return if #members > 0 then "{" .. table.concat(members, ",") .. "}" else nil, bad

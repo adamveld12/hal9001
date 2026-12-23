@@ -82,8 +82,12 @@ end
 -- A request whose callback is dropped when the URL changed in between.
 local function request(method: string, path: string, body: string?, cb: (data: any, err: api.Err?) -> ())
 	local at = epoch
-	api.request(store.url, method, path, body, function(data, err)
+	api.request(store.url, method, path, body, function(data, err, response)
 		if at == epoch and not stopped then
+			-- One approval (read or decided), not the list.
+			if data and response and string.find(path, "^/api/approvals/") then
+				approval.attachText(data, response)
+			end
 			cb(data, err)
 		end
 	end)

@@ -146,18 +146,18 @@ local function approvalActions(state: State, a: approval.Approval, out: { Node }
 		if a.comment then
 			table.insert(out, w.line("comment", "Steering: " .. a.comment, nil, "hal.steering-sent"))
 		end
-		if a.edits and next(a.edits) then
+		if next(a.editsText) then
 			table.insert(out, heading("edited", "Edited before approving"))
 			local paths: { string } = {}
-			for path in a.edits do
+			for path in a.editsText do
 				table.insert(paths, path)
 			end
 			table.sort(paths)
 			for i, path in paths do
-				local e = a.edits[path]
+				local e = a.editsText[path]
 				table.insert(out, w.line("path" .. i, path, "mono muted"))
-				table.insert(out, w.code("before" .. i, approval.draftText(e.before)))
-				table.insert(out, w.code("after" .. i, approval.draftText(e.after)))
+				table.insert(out, w.code("before" .. i, e.before))
+				table.insert(out, w.code("after" .. i, e.after))
 			end
 		end
 		return
@@ -168,7 +168,7 @@ local function approvalActions(state: State, a: approval.Approval, out: { Node }
 		table.insert(out, w.line("editnote", "You can edit these before approving. Denying ignores edits.", "muted"))
 		for _, e in a.editable do
 			table.insert(out, w.line("ek" .. e.key, e.key, "mono muted"))
-			table.insert(out, w.field(state, "edit:" .. e.key, "editor", { aria = e.key }, approval.draftText(e.value)))
+			table.insert(out, w.field(state, "edit:" .. e.key, "editor", { aria = e.key }, a.editableText[e.key]))
 		end
 	end
 	local buttons: { Node } = {

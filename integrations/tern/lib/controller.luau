@@ -210,7 +210,7 @@ local function decide(state: State, action: approval.Action)
 	end
 	local body = tern.json.encode(decision.body)
 	if decision.verb == "approve" and #a.editable > 0 then
-		local edits, bad = approval.edits(a.editable, function(path)
+		local edits, bad = approval.edits(a, function(path)
 			local field = state.fields["edit:" .. path]
 			return if field then field.text else nil
 		end)
