@@ -1,6 +1,6 @@
 # hal in Tern
 
-A [Tern](https://tern.sh) plugin with one block, `hal`: pending approvals and inbox notes in one list, with the
+A [Tern](https://stencil.so/tern) plugin with one block, `hal`: pending approvals and inbox notes in one list, with the
 detail beside it (or in its place in a narrow pane). It is a client of hal's REST API and keeps no data of its own.
 
 ## Install
