@@ -10,16 +10,12 @@ function times.parse(s: string?): number?
 	if y == nil then
 		return nil
 	end
-	local whole = math.floor(tonumber(sec) :: number)
-	local epoch = os.time({
-		year = tonumber(y) :: number,
-		month = tonumber(mo) :: number,
-		day = tonumber(d) :: number,
-		hour = tonumber(h) :: number,
-		min = tonumber(mi) :: number,
-		sec = whole,
-	})
-	return if epoch then epoch + (tonumber(sec) :: number) - whole else nil
+	-- Counted by hand: Tern's `os.time` reads a table as local time.
+	local month = tonumber(mo) :: number
+	local year = (tonumber(y) :: number) - (if month <= 2 then 1 else 0)
+	local dayOfYear = (153 * ((month + 9) % 12) + 2) // 5 + (tonumber(d) :: number) - 1
+	local days = year * 365 + year // 4 - year // 100 + year // 400 + dayOfYear - 719468
+	return days * 86400 + (tonumber(h) :: number) * 3600 + (tonumber(mi) :: number) * 60 + (tonumber(sec) :: number)
 end
 
 -- Seconds until `deadline`, never negative; nil without a deadline.
