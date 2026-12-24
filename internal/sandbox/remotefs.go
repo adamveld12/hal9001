@@ -38,8 +38,6 @@ type remoteSession struct {
 	env       map[string]string
 	inlineEnv bool
 	timeout   time.Duration
-	// noStdin: the transport cannot send stdin; file writes then embed base64 in the script.
-	noStdin bool
 	// b64Read: the transport is not binary safe; file reads go through base64.
 	b64Read bool
 	closeFn func(ctx context.Context, success bool) error
@@ -196,9 +194,6 @@ func (s *remoteSession) ReadFileRaw(ctx context.Context, p string) (RawFile, err
 	return RawFile{Data: data, Exists: true, Redact: plainText}, nil
 }
 
-// maxInlineWrite bounds a write that has to travel inside the script.
-const maxInlineWrite = 1 << 20
-
 func (s *remoteSession) WriteFile(ctx context.Context, p string, data []byte) error {
 	if len(data) > MaxFileSize {
 		return ErrTooLarge
@@ -219,24 +214,12 @@ func (s *remoteSession) WriteFile(ctx context.Context, p string, data []byte) er
 	mk := s.guard(rel) + fmt.Sprintf(`[ -d "$T" ] && exit %d
 mkdir -p -- "$(dirname -- "$T")"
 `, exitIsDir)
-	var write string
-	var stdin []byte
-	if s.noStdin {
-		if len(data) > maxInlineWrite {
-			return fmt.Errorf("this sandbox backend writes files of at most %d bytes", maxInlineWrite)
-		}
-		enc := base64.StdEncoding.EncodeToString(data)
-		write = "base64 -d > \"$T\" <<'HAL_B64_EOF'\n" + wrap76(enc) + "HAL_B64_EOF\n"
-	} else {
-		write = `cat > "$T"` + "\n"
-		stdin = data
-		if stdin == nil {
-			stdin = []byte{}
-		}
+	if data == nil {
+		data = []byte{} // an empty stdin, not none
 	}
 	// Guard twice: before mkdir (so nothing is created outside) and after (symlinks created by mkdir cannot
 	// exist, but the second pass checks the final directory).
-	res, err := s.script(ctx, mk+s.guard(rel)+write, stdin, 1024)
+	res, err := s.script(ctx, mk+s.guard(rel)+"cat > \"$T\"\n", data, 1024)
 	if err != nil {
 		return err
 	}
@@ -338,19 +321,8 @@ cksum < "$T" 2>/dev/null || echo nocksum
 // replaceFile writes data in the place of the file, through a temporary file in the same directory and a rename, if the
 // file still has the checksum token. It reports true, and writes nothing, when the file has changed.
 func (s *remoteSession) replaceFile(ctx context.Context, rel, p, token string, data []byte) (changed bool, err error) {
-	var write string
-	var stdin []byte
-	if s.noStdin {
-		if len(data) > maxInlineWrite {
-			return false, fmt.Errorf("this sandbox backend writes files of at most %d bytes", maxInlineWrite)
-		}
-		write = "base64 -d > \"$tmp\" <<'HAL_B64_EOF'\n" + wrap76(base64.StdEncoding.EncodeToString(data)) + "HAL_B64_EOF\n"
-	} else {
-		write = "cat > \"$tmp\"\n"
-		stdin = data
-		if stdin == nil {
-			stdin = []byte{}
-		}
+	if data == nil {
+		data = []byte{} // an empty stdin, not none
 	}
 	// As in WriteFile: guard, create the missing directories, guard again with the real location. The file keeps its
 	// mode and owner (cp -p of the old file); a new one gets 640. An existing file that is not writable is refused, as
@@ -366,9 +338,10 @@ tmp=$(mktemp "$D/.hal-edit-XXXXXX") || exit 1
 trap 'rm -f -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 if [ -e "$T" ]; then cp -p -- "$T" "$tmp" || exit 1; else chmod 640 "$tmp" || exit 1; fi
-%smv -f -- "$tmp" "$T" || exit 1
-`, shQuote(token), exitChanged, exitDenied, write)
-	res, err := s.script(ctx, script, stdin, 1024)
+cat > "$tmp"
+mv -f -- "$tmp" "$T" || exit 1
+`, shQuote(token), exitChanged, exitDenied)
+	res, err := s.script(ctx, script, data, 1024)
 	if err != nil {
 		return false, err
 	}
@@ -376,18 +349,6 @@ if [ -e "$T" ]; then cp -p -- "$T" "$tmp" || exit 1; else chmod 640 "$tmp" || ex
 		return true, nil
 	}
 	return false, fileErr(res, p)
-}
-
-func wrap76(s string) string {
-	var b strings.Builder
-	for len(s) > 76 {
-		b.WriteString(s[:76])
-		b.WriteByte('\n')
-		s = s[76:]
-	}
-	b.WriteString(s)
-	b.WriteByte('\n')
-	return b.String()
 }
 
 func (s *remoteSession) List(ctx context.Context, p string) ([]Entry, error) {

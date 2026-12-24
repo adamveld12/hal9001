@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +28,8 @@ const (
 const defaultDepotEndpoint = "https://api.depot.dev"
 
 // depotBackend drives Depot sandboxes through the depot.sandbox.v1 Connect API (JSON encoding). Commands run
-// through RunCommand; files through small shell scripts (see remoteSession), so only unary and
-// server-streaming calls are needed.
+// through RunCommand; files through small shell scripts (see remoteSession), whose stdin is uploaded with
+// WriteFile.
 type depotBackend struct {
 	cfg     spec.Sandbox
 	cli     *depotClient
@@ -224,8 +226,11 @@ func (b *depotBackend) Prepare(ctx context.Context, rs RunSpec) (Session, error)
 		return nil, err
 	}
 	workdir := strings.TrimSpace(string(res.Stdout))
+	runStdin := func(ctx context.Context, script string, stdin []byte, timeout time.Duration, limit int) (rawResult, error) {
+		return b.cli.runWithStdin(ctx, id, path.Dir(workdir), script, stdin, env, timeout, limit)
+	}
 	s := &remoteSession{
-		workdir: workdir, run: run, timeout: b.timeout, noStdin: true, b64Read: true,
+		workdir: workdir, run: runStdin, timeout: b.timeout, b64Read: true,
 		info: SessionInfo{ID: id},
 		closeFn: func(ctx context.Context, success bool) error {
 			switch {
@@ -314,6 +319,97 @@ func (c *depotClient) unary(ctx context.Context, method string, req, out any) er
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// Flag of the envelope that ends a Connect stream.
+const connectEndStream = 2
+
+// appendEnvelope appends payload to b as one message of a Connect stream.
+func appendEnvelope(b, payload []byte) []byte {
+	b = append(b, 0)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(payload))) //nolint:gosec // messages are at most a few MiB
+	return append(b, payload...)
+}
+
+// readEnvelope reads the next message of a Connect stream.
+func readEnvelope(r io.Reader) (flags byte, msg []byte, err error) {
+	var hdr [5]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return 0, nil, err
+	}
+	msg = make([]byte, binary.BigEndian.Uint32(hdr[1:]))
+	_, err = io.ReadFull(r, msg)
+	return hdr[0], msg, err
+}
+
+// endStreamErr is the error carried by the message that ends a Connect stream, if any.
+func endStreamErr(msg []byte) error {
+	var end struct {
+		Error *struct{ Code, Message string }
+	}
+	if json.Unmarshal(msg, &end) == nil && end.Error != nil {
+		return &DepotError{Code: end.Error.Code, Message: end.Error.Message}
+	}
+	return nil
+}
+
+// depotWriteChunk is how much of a file one WriteFile message carries. Its base64 form stays below 4 MiB, the
+// message size Depot's own SDK keeps to.
+const depotWriteChunk = 2 << 20
+
+// writeFile creates the file at the absolute path p in the sandbox, readable only by its user.
+func (c *depotClient) writeFile(ctx context.Context, sandboxID, p string, data []byte) error {
+	first, err := json.Marshal(map[string]any{
+		"init": map[string]any{"sandbox": map[string]any{"id": sandboxID}, "path": p, "mode": 0o600},
+	})
+	if err != nil {
+		return err
+	}
+	body := appendEnvelope(nil, first)
+	for len(data) > 0 {
+		n := min(len(data), depotWriteChunk)
+		msg, err := json.Marshal(map[string]any{"data": data[:n]})
+		if err != nil {
+			return err
+		}
+		body, data = appendEnvelope(body, msg), data[n:]
+	}
+	resp, err := c.request(ctx, "WriteFile", "application/connect+json", body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	br := bufio.NewReader(resp.Body)
+	for {
+		flags, msg, err := readEnvelope(br)
+		if err != nil {
+			return fmt.Errorf("upload stream: %w", err)
+		}
+		if flags&connectEndStream != 0 {
+			return endStreamErr(msg)
+		}
+	}
+}
+
+// runWithStdin is runCommand with stdin. RunCommand has none, and Linux limits the script, a single argument, to
+// 128 KiB, so stdin is uploaded to a file in dir, which the script opens and removes before anything else.
+func (c *depotClient) runWithStdin(ctx context.Context, sandboxID, dir, script string, stdin []byte, env map[string]string, timeout time.Duration, limit int) (rawResult, error) {
+	switch {
+	case stdin == nil:
+	case len(stdin) == 0:
+		script = "exec </dev/null\n" + script
+	default:
+		start := time.Now()
+		upload, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		p := path.Join(dir, ".stdin-"+rand.Text())
+		if err := c.writeFile(upload, sandboxID, p, stdin); err != nil {
+			return c.streamErr(upload, rawResult{}, fmt.Errorf("upload to the sandbox: %w", err))
+		}
+		timeout -= time.Since(start)
+		script = "exec <" + shQuote(p) + " || exit 1\nrm -f -- " + shQuote(p) + "\n" + script
+	}
+	return c.runCommand(ctx, sandboxID, script, env, timeout, limit)
+}
+
 // runCommand runs script with /bin/sh -c in the sandbox and collects the output.
 func (c *depotClient) runCommand(ctx context.Context, sandboxID, script string, env map[string]string, timeout time.Duration, limit int) (rawResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -324,9 +420,7 @@ func (c *depotClient) runCommand(ctx context.Context, sandboxID, script string, 
 	if err != nil {
 		return rawResult{}, err
 	}
-	env5 := make([]byte, 5, 5+len(payload))
-	binary.BigEndian.PutUint32(env5[1:], uint32(len(payload))) //nolint:gosec // request is small
-	resp, err := c.request(ctx, "RunCommand", "application/connect+json", append(env5, payload...))
+	resp, err := c.request(ctx, "RunCommand", "application/connect+json", appendEnvelope(nil, payload))
 	var out, errb limitBuffer
 	out.limit, errb.limit = limit, limit
 	res := func() rawResult {
@@ -343,23 +437,16 @@ func (c *depotClient) runCommand(ctx context.Context, sandboxID, script string, 
 	finished := false
 	exit := 0
 	for {
-		var hdr [5]byte
-		if _, err := io.ReadFull(br, hdr[:]); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
+		flags, msg, err := readEnvelope(br)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
 			return c.streamErr(ctx, res(), err)
 		}
-		msg := make([]byte, binary.BigEndian.Uint32(hdr[1:]))
-		if _, err := io.ReadFull(br, msg); err != nil {
-			return c.streamErr(ctx, res(), err)
-		}
-		if hdr[0]&2 != 0 { // end of stream
-			var end struct {
-				Error *struct{ Code, Message string }
-			}
-			if json.Unmarshal(msg, &end) == nil && end.Error != nil {
-				return res(), &DepotError{Code: end.Error.Code, Message: end.Error.Message}
+		if flags&connectEndStream != 0 {
+			if err := endStreamErr(msg); err != nil {
+				return res(), err
 			}
 			break
 		}

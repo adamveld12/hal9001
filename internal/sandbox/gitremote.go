@@ -729,22 +729,23 @@ func runSandbox(ctx context.Context, s Session, script string) (ExecResult, erro
 	return res, nil
 }
 
-// putFile copies the host file local to the workdir-relative path remote in chunks that every backend can write
-// (the depot backend cannot write more per call), then joins the chunks in the sandbox. The chunks go through the
-// workdir-relative directory dir.
+// putFile copies the host file local to the workdir-relative path remote in chunks of at most MaxFileSize, the most
+// WriteFile accepts, then joins the chunks in the sandbox. The chunks go through the workdir-relative directory dir.
 func putFile(ctx context.Context, s Session, log RunLog, local, remote, dir string) error {
 	f, err := os.Open(local) //nolint:gosec // local is a bundle this package created
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if st, err := f.Stat(); err == nil {
-		logStep(log, fmt.Sprintf("Sending %s to the sandbox (%d bytes)", path.Base(remote), st.Size()), nil)
+	st, err := f.Stat()
+	if err != nil {
+		return err
 	}
+	logStep(log, fmt.Sprintf("Sending %s to the sandbox (%d bytes)", path.Base(remote), st.Size()), nil)
 	if _, err := runSandbox(ctx, s, "mkdir -p "+dir+"\nrm -f "+dir+"/part-*\n"); err != nil {
 		return err
 	}
-	buf := make([]byte, maxInlineWrite)
+	buf := make([]byte, max(1, min(st.Size(), MaxFileSize)))
 	var parts int
 	for {
 		n, err := io.ReadFull(f, buf)

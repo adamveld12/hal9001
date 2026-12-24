@@ -363,7 +363,7 @@ func TestSandboxHashlineEditFileOverDepot(t *testing.T) {
 	fake := &fakeDepot{home: t.TempDir()}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
-	b := depotBackendFor(t, srv, spec.LifecyclePerRun, "tok-depot")
+	b := depotBackendFor(t, srv, spec.LifecyclePerRun)
 	s, err := b.Prepare(ctx, RunSpec{RunID: "r1"})
 	if err != nil {
 		t.Fatal(err)
