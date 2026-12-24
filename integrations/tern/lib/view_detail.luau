@@ -119,15 +119,14 @@ local function approvalBody(state: State, a: approval.Approval, out: { Node })
 	if string.find(body, "%S") then
 		table.insert(out, w.md("body", body, "hal.body"))
 	end
-	local request = a.permission_request
-	if request and request.raw_input ~= nil then
+	if a.rawInputText then
 		table.insert(
 			out,
 			ui.node(
 				"card",
 				{ key = "raw", head = { ui.span("Raw input", "muted") }, collapsible = true, collapsed = true },
 				{
-					w.code("json", tern.json.encode(request.raw_input, true), "json"),
+					w.code("json", a.rawInputText, "json"),
 				}
 			)
 		)

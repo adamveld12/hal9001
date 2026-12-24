@@ -54,7 +54,8 @@ local function boxText(raw: string): string
 	return if string.sub(raw, 1, 1) == '"' then tern.json.decode(raw) else rawjson.pretty(raw)
 end
 
--- Adds the texts of `editable` and `edits` to a decoded approval, taken from the response it came in.
+-- Adds the texts of `editable`, `edits` and the tool call's raw input to a decoded approval, taken from
+-- the response it came in.
 function approval.attachText(a: Approval, response: string)
 	local top = rawjson.members(response)
 	local editable: { [string]: string } = {}
@@ -68,6 +69,8 @@ function approval.attachText(a: Approval, response: string)
 		edits[path] = { before = boxText(change.before), after = boxText(change.after) }
 	end
 	a.editableText, a.editsText = editable, edits
+	local input = rawjson.members(top.permission_request or "").raw_input
+	a.rawInputText = if input ~= nil and input ~= "null" then rawjson.pretty(input) else nil
 end
 
 -- The `edits` object as raw JSON, or nil when no box differs from the text it showed. Each value is
