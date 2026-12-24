@@ -166,7 +166,7 @@ local function screen(state: State): Node
 			children,
 			w.line(
 				"why",
-				`{store.url} answered {store.error}. This plugin sends no credentials: hal has to trust the connection, `
+				`{store.url} answered: {store.error}. This plugin sends no credentials: hal has to trust the connection, `
 					.. "either as localhost or by your Tailscale identity.",
 				"muted"
 			)
