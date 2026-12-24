@@ -9,14 +9,14 @@ local sse = require("./sse")
 local urls = require("./url")
 
 export type Connection = "loading" | "online" | "offline" | "auth"
-export type Counts = { pending: number, unread: number }
+export type Counts = { pending: number, unread: number, running: number, queued: number, paused: boolean }
 export type Subscriber = {
 	changed: () -> (),
 	-- The row key open in the block, whose full record is kept fresh.
 	open: () -> string?,
 }
 
-local EVENTS = "status.changed,approval.created,approval.updated,inbox.created,inbox.updated"
+local EVENTS = "status.changed,killswitch.changed,approval.created,approval.updated,inbox.created,inbox.updated"
 local MAX_PAGES = 5
 -- The daemon writes a keepalive every 15 s.
 local STALE_MS = 40000
@@ -55,6 +55,17 @@ local function notify()
 	for _, s in subscribers do
 		s.changed()
 	end
+end
+
+-- Running and queued are counted as the web header counts them.
+local function countsOf(status: any): Counts
+	return {
+		pending = status.pending_approvals,
+		unread = status.unread_inbox,
+		running = status.running_flow_runs + status.running_agent_runs,
+		queued = status.queue_total,
+		paused = status.kill_switch.paused,
+	}
 end
 
 local function reset()
@@ -175,7 +186,7 @@ local function load()
 	end)
 	request("GET", "/api/status", nil, function(data, err)
 		if data then
-			counts = { pending = data.pending_approvals, unread = data.unread_inbox }
+			counts = countsOf(data)
 		end
 		done(err)
 	end)
@@ -207,8 +218,7 @@ local function onEvent(event: string, data: string)
 	elseif event == "status.changed" then
 		local ok, envelope = pcall(tern.json.decode, data)
 		if ok then
-			local status = envelope.data
-			store.counts = { pending = status.pending_approvals, unread = status.unread_inbox }
+			store.counts = countsOf(envelope.data)
 			notify()
 			store.refresh()
 		end

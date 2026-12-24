@@ -497,6 +497,12 @@ local function action(state: State, act: string, value: string, cx: BlockCx)
 		state.filter = value
 	elseif act == "refresh" or act == "retry" then
 		store.reload()
+	elseif act == "pause" or act == "resume" then
+		send(state, "killswitch", "POST", "/api/killswitch/" .. act, "{}", function(data)
+			if store.counts then
+				store.counts.paused = data.paused
+			end
+		end)
 	elseif act == "dismiss" then
 		state.notice = nil
 	elseif act == "back" then

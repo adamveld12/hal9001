@@ -30,6 +30,28 @@ local function bar(state: State): Node
 		table.insert(children, w.button(label, "filter=" .. f.id, { on = state.filter == f.id, size = "sm" }))
 	end
 	table.insert(children, ui.node("row", { key = "spacer", grow = 1 }))
+	local counts = store.counts
+	if counts then
+		if counts.paused then
+			table.insert(children, w.badge("paused", "Paused", "error"))
+		end
+		table.insert(
+			children,
+			w.line("activity", `{counts.running} running · {counts.queued} queued`, "muted", "hal.activity")
+		)
+		table.insert(
+			children,
+			w.button(if counts.paused then "Resume" else "Pause", if counts.paused then "resume" else "pause", {
+				key = "killswitch",
+				size = "sm",
+				variant = if counts.paused then "primary" else nil,
+				disabled = store.busy.killswitch,
+				title = if counts.paused
+					then "Start queued runs and resume sensors"
+					else "Stop sensors and new nodes; let running work finish",
+			})
+		)
+	end
 	if state.filter ~= "approvals" then
 		table.insert(
 			children,

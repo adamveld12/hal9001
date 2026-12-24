@@ -18,6 +18,11 @@ The block talks to `http://localhost:9001`. Click the address at the top right t
 host; `http` only with `localhost`, `127.0.0.1` and `[::1]`. The plugin stores and sends no credentials: hal has to
 trust the connection, as localhost or by your Tailscale identity.
 
+## Pause and activity
+
+The top bar shows how many flow and agent runs are running and queued. **Pause** stops sensors and new nodes for all of
+hal and lets running work finish; **Resume** starts them again. Killing running work is only in the web UI.
+
 ## Keys
 
 | Key | Does |
