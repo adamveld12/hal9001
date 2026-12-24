@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "0.1.50",
-  "build": 50,
-  "commit": "ad90b2e1f135d1948acca96dd833f98ee7b4113b",
-  "published_at": "2026-12-24T17:32:37Z",
+  "version": "0.1.51",
+  "build": 51,
+  "commit": "4c48bb70f2b349820408f199d9482a6e0e9997b5",
+  "published_at": "2026-12-24T19:09:20Z",
   "min_macos": "13.0",
-  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.50/HAL9001-0.1.50.app.zip",
-  "size": 29134146,
-  "sha256": "b735b347218ff949b8a34a5c063047a82ad0261f134e30afff9df018882b1c23",
-  "signature": "lEqzzTfmvJ8unA4SvpsTyGasn/l/6ZdHByCNOY0tuQvgZWOB1fXZfYcgMopc25wOfF+KbDJXFcU3G89MmoiPCw==",
-  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.50",
-  "notes": "## Changes\n\n- fix: upload files to depot sandboxes instead of passing them in the command (ad90b2e)\n- fix: grant pushes to a repo when the push command is approved (bcd26a6)\n\nCommit: ad90b2e1f135d1948acca96dd833f98ee7b4113b\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
+  "url": "https://github.com/adamveld12/hal9001/releases/download/v0.1.51/HAL9001-0.1.51.app.zip",
+  "size": 29409412,
+  "sha256": "03f75da8287760d1d2025c840c075b6fbe0f742c8e2df8bbfa2ce7860d1a06fa",
+  "signature": "oqPGoR2wCPUz8D0si+QuQY33nu+HNUbMpB90Yw5mls/wdgr4Dtb9OZGQxpMAOg/Iq20uvDX2neC3W84a5YfLDw==",
+  "notes_url": "https://github.com/adamveld12/hal9001/releases/tag/v0.1.51",
+  "notes": "## Changes\n\n- feat: refuse shell commands that read or edit files, per runtime (4c48bb7)\n\nCommit: 4c48bb70f2b349820408f199d9482a6e0e9997b5\n\n## Install\n\nOpen the DMG and drag HAL9001 to Applications. The app is ad-hoc signed: open it once (macOS blocks it), then go to System Settings \u003e Privacy \u0026 Security and click Open Anyway. On macOS 14 and earlier, right-click \u003e Open also works.\n"
 }
