@@ -88,6 +88,25 @@ export function useRuntimeNames() {
   });
 }
 
+/** Changes a runtime's settings in `config.yaml`. */
+export function useUpdateRuntime() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { name: string; patch: Schemas["RuntimePatch"] }) =>
+      unwrap(
+        api.PATCH("/api/runtimes/{name}", {
+          params: { path: { name: v.name } },
+          body: v.patch,
+        }),
+      ),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk("runtimes") }),
+        qc.invalidateQueries({ queryKey: qk("settings") }),
+      ]),
+  });
+}
+
 /** Spawns the runtime's command and records what it reports. A failing runtime is a resolved `ok: false`. */
 export function useProbeRuntime() {
   const qc = useQueryClient();

@@ -64,6 +64,8 @@ summary of available tools.
 - Custom tools: `approve: never | always | {when: <conditions>}` where conditions reuse the Transform condition model,
   evaluated against the tool arguments. The agent node may override per tool.
 - Sandbox `shell` / `fs_write`: per-sandbox policy `approval: auto | always | rules` with command-regex and path rules.
+- Before that policy, `shell` refuses commands that read or edit files by hand (`cat FILE`, `sed -i`) unless the runtime
+  sets `shell_file_access: true` (docs/runtimes.md).
 - Pending calls are tool_call approvals in the Inbox (tool, args, diff for `fs_write`); the agent waits up to
   `approval_timeout`. Deny returns a tool error to the agent.
 - **Approval detail.** Every approval has a `title`, a required `description` (at most 600 characters) and `details` (the

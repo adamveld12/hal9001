@@ -221,7 +221,7 @@ func runtimeItem(name, status string, warnings []any, opts ...func(map[string]an
 		"warnings":   warnings,
 		"checked_at": ts,
 	}
-	item := map[string]any{"name": name, "kind": name, "command": []string{}, "modes": map[string]any{}, "env_keys": []string{}, "last_probe": nil, "detection": det}
+	item := map[string]any{"name": name, "kind": name, "command": []string{}, "modes": map[string]any{}, "env_keys": []string{}, "last_probe": nil, "detection": det, "shell_file_access": false}
 	for _, o := range opts {
 		o(item)
 	}

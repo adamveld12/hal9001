@@ -175,6 +175,8 @@ func (e *Engine) runtimeConfig(snap *snapshot, name string) (agent.RuntimeConfig
 		Full:        agent.PolicySpawn{Args: subAll(rt.Full.Args), Env: subMap(rt.Full.Env)},
 		Elicitation: rt.Elicitation,
 		SessionMeta: rt.SessionMeta,
+
+		ShellFileAccess: rt.ShellFileAccess,
 	}
 	if len(rt.Ask.Args) == 0 {
 		cfg.Ask.Args = nil

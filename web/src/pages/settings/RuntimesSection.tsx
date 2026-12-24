@@ -7,6 +7,7 @@ import {
   useProbeRuntime,
   useRemoveAdapter,
   useRuntimes,
+  useUpdateRuntime,
   type ProbeResult,
   type Runtime,
 } from "../../api/settings";
@@ -22,6 +23,7 @@ import {
   ErrorState,
   LoadingState,
   Spinner,
+  Toggle,
 } from "../../components/ui";
 import { usePageContext } from "../../layout/pageContext";
 import { factList, rowEntities } from "../../lib/contextSummary";
@@ -336,6 +338,8 @@ function RuntimeCard({
           onRemove={onRemove}
         />
 
+        <FileToolsToggle runtime={r} />
+
         <details>
           <summary className="cursor-pointer text-[11px] font-medium text-muted">
             Details
@@ -371,6 +375,33 @@ function RuntimeCard({
         )}
       </div>
     </section>
+  );
+}
+
+function FileToolsToggle({ runtime: r }: { runtime: Runtime }) {
+  const update = useUpdateRuntime();
+  return (
+    <div className="space-y-1 border-t border-line pt-2">
+      <Toggle
+        checked={!r.shell_file_access}
+        disabled={update.isPending}
+        onChange={(on) =>
+          update.mutate({ name: r.name, patch: { shell_file_access: !on } })
+        }
+        label="Require the built-in file tools"
+      />
+      <p className="m-0 text-muted">
+        Refuses shell commands that read or edit files, such as{" "}
+        <code className="font-mono">cat file</code> or{" "}
+        <code className="font-mono">sed -i</code>, and tells the agent to use
+        the built-in tools instead. Applies to new runs and chats.
+      </p>
+      {update.isError && (
+        <p role="alert" className="m-0 text-bad">
+          Could not save: {errorMessage(update.error)}
+        </p>
+      )}
+    </div>
   );
 }
 

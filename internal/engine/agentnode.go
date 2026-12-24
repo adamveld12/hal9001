@@ -91,6 +91,7 @@ func (e *Engine) runAgent(ctx context.Context, ne *nodeEnv) nodeOutcome {
 		Kind: tools.KindFlow, RunID: runID, Info: func() tools.RunInfo { return e.agentRunInfo(ne, runID) },
 		ApprovalTimeout: ne.snap.cfg.ApprovalTimeoutFor(node),
 		ReadOnly:        agent.PolicyFor(mode, style, phase) == agent.PolicyReadonly,
+		ShellFileAccess: rt.ShellFileAccess,
 		Output:          sink,
 		Sandbox:         node.Sandbox, Image: node.Image, Repo: node.Repo, Ref: node.Ref, Tools: toolIDs(node.Tools), ToolApprove: toolApprovals(node.Tools),
 	})

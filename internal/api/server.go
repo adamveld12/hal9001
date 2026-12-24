@@ -411,6 +411,7 @@ func (s *Server) handlers() map[string]http.HandlerFunc {
 		"listRuntimes":            s.listRuntimes,
 		"detectRuntimes":          s.detectRuntimes,
 		"probeRuntime":            s.probeRuntime,
+		"updateRuntime":           s.updateRuntime,
 		"installRuntimeAdapter":   s.installRuntimeAdapter,
 		"uninstallRuntimeAdapter": s.uninstallRuntimeAdapter,
 

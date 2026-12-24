@@ -3580,6 +3580,36 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         default: {$ref: '#/components/responses/Error'}
+  /api/runtimes/{name}:
+    parameters:
+      - {$ref: '#/components/parameters/RuntimeName'}
+    patch:
+      operationId: updateRuntime
+      tags: [runtimes]
+      summary: Change a runtime
+      description: |
+        Merge patch of the editable fields of the runtime in `config.yaml`; the rest is edited in the file. Applies to
+        agent runs and chat sessions that start afterwards. 409 `conflict` when `config.yaml` changed while it was written.
+      x-hal-service: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RuntimePatch'}
+      responses:
+        '200':
+          description: The runtime after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Runtime'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        default: {$ref: '#/components/responses/Error'}
   /api/runtimes/{name}/adapter:
     parameters:
       - {$ref: '#/components/parameters/RuntimeName'}
@@ -5728,6 +5758,14 @@ components:
         elicitation:
           type: boolean
           description: Advertise form elicitation so the runtime routes edit/MCP approvals to the harness (omp).
+        shell_file_access:
+          type: boolean
+          description: 'true lets agents read and edit files with the `shell` tool. By default hal refuses commands such as `cat FILE`, `sed -i` or `echo ... > FILE` and tells the agent to use `fs_read` and `fs_write`.'
+    RuntimePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        shell_file_access: {type: boolean}
     RuntimeSpawn:
       type: object
       additionalProperties: false
@@ -6644,7 +6682,7 @@ components:
         version: {type: string}
     Runtime:
       type: object
-      required: [name, kind, command, modes, last_probe, detection]
+      required: [name, kind, command, modes, last_probe, detection, shell_file_access]
       properties:
         name: {$ref: '#/components/schemas/Slug'}
         kind:
@@ -6660,6 +6698,7 @@ components:
         env_keys: {type: array, items: {type: string}, description: Names of the extra environment variables; values are never returned.}
         last_probe: {oneOf: [{$ref: '#/components/schemas/ProbeResult'}, {type: 'null'}], description: Result of the last probe since the daemon started.}
         detection: {$ref: '#/components/schemas/RuntimeDetection'}
+        shell_file_access: {type: boolean, description: Whether agents may read and edit files with the `shell` tool (see `RuntimeConfig`).}
     RuntimeDetection:
       type: object
       description: |

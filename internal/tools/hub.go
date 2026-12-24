@@ -153,6 +153,8 @@ type RunSpec struct {
 	// ReadOnly makes every call that would need approval fail without asking: the run may not act (a read-only or
 	// dry-run agent node, the planning phase of a proposal).
 	ReadOnly bool
+	// ShellFileAccess lets the shell tool read and edit files (spec.Runtime.ShellFileAccess).
+	ShellFileAccess bool
 
 	// Output, when set, adds the output tools of the sink to the session: submit_output (output: note) or emit_<port> (ports).
 	Output *OutputSink

@@ -61,7 +61,7 @@ func (p *sandboxProvider) provideLease(ctx context.Context, run RunSpec, policy 
 		return Extension{}, errors.New("sandbox: conversation without id")
 	}
 	l := &lease{p: p, run: run, conv: conv, key: conv.ConversationID, ctx: context.WithoutCancel(ctx)}
-	st := &sandboxTools{name: run.Sandbox, sess: l, policy: policy, logFn: l.currentLog, lease: true, standIn: standInRepo(run), remote: p.fetchesRepos(run.Sandbox), seeded: seededRepo(run)}
+	st := &sandboxTools{name: run.Sandbox, sess: l, policy: policy, logFn: l.currentLog, lease: true, standIn: standInRepo(run), remote: p.fetchesRepos(run.Sandbox), seeded: seededRepo(run), guardFiles: !run.ShellFileAccess}
 	return Extension{
 		Tools:      st.tools(),
 		Sandbox:    l,

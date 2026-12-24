@@ -92,7 +92,7 @@ func (p *sandboxProvider) provide(ctx context.Context, run RunSpec) (Extension, 
 	if err != nil {
 		return Extension{}, fmt.Errorf("sandbox %s: %w", run.Sandbox, err)
 	}
-	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run), remote: p.fetchesRepos(run.Sandbox), seeded: seededRepo(run)}
+	st := &sandboxTools{name: run.Sandbox, sess: sess, policy: policy, log: lg, standIn: standInRepo(run), remote: p.fetchesRepos(run.Sandbox), seeded: seededRepo(run), guardFiles: !run.ShellFileAccess}
 	return Extension{
 		Tools:     st.tools(),
 		Sandbox:   sess,
@@ -179,6 +179,8 @@ type sandboxTools struct {
 	// lease marks a conversation's sandbox, whose workdir can change when it is recreated: the tool descriptions
 	// then do not name it.
 	lease bool
+	// guardFiles makes shell refuse commands that read or edit files by hand (shellFileAccess).
+	guardFiles bool
 	// standIn is the repo whose stand-in origin the clone has (a repo on a remote backend); empty otherwise.
 	standIn string
 	// remote marks a sandbox on a remote backend with github_repos on: hal fetches the GitHub repositories its git
@@ -480,7 +482,7 @@ func (s *sandboxTools) toolList() []Tool {
 		{
 			Name: "shell",
 			Description: "Run a shell command (sh -c) " + where + "; the working directory is the workdir. Returns stdout, stderr and " +
-				"the exit code; a non-zero exit is not a tool error. May need the user's approval." + s.standInNote(),
+				"the exit code; a non-zero exit is not a tool error. May need the user's approval." + s.guardFilesNote() + s.standInNote(),
 			InputSchema: objSchema([]string{"command"}, map[string]any{
 				"command":         str("The command line."),
 				"stdin":           str("Optional text sent to the command's standard input."),
@@ -492,6 +494,14 @@ func (s *sandboxTools) toolList() []Tool {
 			Run:       s.shell,
 		},
 	}
+}
+
+// guardFilesNote is the part of the shell description about shellFileAccess.
+func (s *sandboxTools) guardFilesNote() string {
+	if !s.guardFiles {
+		return ""
+	}
+	return " Do not read or edit files with it: commands such as `cat FILE`, `sed -n`, `sed -i` or `echo ... > FILE` are refused; use fs_read and fs_write."
 }
 
 // standInNote is the part of the shell description about stand-in origins: the one of the node's repo, and those
@@ -593,6 +603,11 @@ func (s *sandboxTools) shellPolicy(raw json.RawMessage) (Verdict, string) {
 	var a struct{ Command string }
 	if json.Unmarshal(raw, &a) != nil {
 		return VerdictAllow, ""
+	}
+	if s.guardFiles {
+		if why := shellFileAccess(a.Command); why != "" {
+			return VerdictDeny, why
+		}
 	}
 	d := s.policy.Decide(sandbox.OpShell, map[string]any{"command": a.Command})
 	if d.Action == "deny" {

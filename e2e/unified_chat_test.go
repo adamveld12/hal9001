@@ -165,7 +165,7 @@ func ucScript(load bool) script {
 		}},
 		{When: when("Review"), Steps: []step{
 			toolCall("fs_write", "w1", `{"path":"report.txt","expected_hash":"","content":"`+ucReportText+`"}`),
-			toolCall("shell", "w2", `{"command":"echo flow-ran > ran.txt"}`),
+			toolCall("shell", "w2", `{"command":"echo flow-ran && touch ran.txt"}`),
 			toolCall("emit_reviewed", "w3", `{"priority":"urgent","body":"Flow says fine"}`),
 			say("done"),
 		}},
