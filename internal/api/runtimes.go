@@ -21,6 +21,8 @@ type runtimeView struct {
 	EnvKeys   []string           `json:"env_keys"`
 	LastProbe *probeResultView   `json:"last_probe"`
 	Detection runtimes.Detection `json:"detection"`
+	// ShellFileAccess is the runtime's shell_file_access setting.
+	ShellFileAccess bool `json:"shell_file_access"`
 }
 
 // adapterProgressView is the data of the `runtime.adapter` stream event.
@@ -62,7 +64,7 @@ func (s *Server) configuredRuntimes() map[string]spec.Runtime {
 
 // runtimeItem builds the API view of one runtime. force makes the detection start from scratch.
 func (s *Server) runtimeItem(ctx context.Context, name string, rt spec.Runtime, force bool) runtimeView {
-	v := runtimeView{Name: name, Command: nonNil(rt.Command), Modes: map[string]string{}, EnvKeys: []string{}}
+	v := runtimeView{Name: name, Command: nonNil(rt.Command), Modes: map[string]string{}, EnvKeys: []string{}, ShellFileAccess: rt.ShellFileAccess}
 	if k := kindName(rt); k != "" {
 		v.Kind = &k
 	}
@@ -129,6 +131,38 @@ func (s *Server) detectRuntimes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Items []runtimeView `json:"items"`
 	}{Items: s.runtimeList(r.Context(), true)})
+}
+
+func (s *Server) updateRuntime(w http.ResponseWriter, r *http.Request) {
+	var patch struct {
+		ShellFileAccess *bool `json:"shell_file_access"`
+	}
+	if !decodeJSON(w, r, &patch, false) {
+		return
+	}
+	if patch.ShellFileAccess == nil {
+		fieldProblem(w, "", "set at least one setting to change")
+		return
+	}
+	name := r.PathValue("name")
+	if _, ok := s.configuredRuntimes()[name]; !ok {
+		notFound(w, "no runtime %q", name)
+		return
+	}
+	raw, hash, exists, err := s.configFile()
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if !s.patchConfig(w, r, raw, hash, exists, []string{"runtimes", name}, map[string]any{"shell_file_access": *patch.ShellFileAccess}) {
+		return
+	}
+	rt, ok := s.configuredRuntimes()[name]
+	if !ok {
+		notFound(w, "no runtime %q", name)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.runtimeItem(context.WithoutCancel(r.Context()), name, rt, false))
 }
 
 func (s *Server) installRuntimeAdapter(w http.ResponseWriter, r *http.Request) {

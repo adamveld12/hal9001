@@ -231,10 +231,24 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		fileConflict(w, "config.yaml changed since you loaded it", *patch.ExpectedHash, hash)
 		return
 	}
-	updated, err := patchYAMLTopLevel(raw, set)
+	if !s.patchConfig(w, r, raw, hash, exists, nil, set) {
+		return
+	}
+	raw, hash, _, err = s.configFile()
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.settingsView(raw, hash))
+}
+
+// patchConfig sets keys of the mapping at path in config.yaml, whose content, hash and existence the caller read, and
+// reloads it. It reports false after answering the request with the problem.
+func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request, raw []byte, hash string, exists bool, path []string, set map[string]any) bool {
+	updated, err := patchYAML(raw, path, set)
 	if err != nil {
 		fieldProblem(w, "", err.Error())
-		return
+		return false
 	}
 	// Refuse only problems this change introduces, so a config that was
 	// already broken can still be repaired through the API.
@@ -242,7 +256,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	_, after := spec.CheckConfig(updated)
 	if introduced := newErrors(before, after); len(introduced) > 0 {
 		validationProblem(w, "the change makes config.yaml invalid", after)
-		return
+		return false
 	}
 	expected := hash
 	if !exists {
@@ -252,20 +266,15 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, spec.ErrConflict) {
 			_, cur, _, _ := s.configFile()
 			fileConflict(w, err.Error(), hash, cur)
-			return
+			return false
 		}
 		s.writeError(w, r, err)
-		return
+		return false
 	}
 	s.reload()
 	s.pokeUpdate()
 	s.publishFileChange(spec.KindConfig, "")
-	raw, hash, _, err = s.configFile()
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, s.settingsView(raw, hash))
+	return true
 }
 
 // newErrors returns the error diagnostics in after that are not in before.
@@ -284,10 +293,10 @@ func newErrors(before, after []spec.Diagnostic) []spec.Diagnostic {
 	return out
 }
 
-// patchYAMLTopLevel sets top-level scalar keys of a YAML mapping document and
-// leaves everything else, comments included, as it was. Values are ints,
-// bools or strings.
-func patchYAMLTopLevel(raw []byte, set map[string]any) ([]byte, error) {
+// patchYAML sets scalar keys of the mapping at path (nil: the top level) of a
+// YAML document and leaves everything else, comments included, as it was.
+// The mapping must exist. Values are ints, bools or strings.
+func patchYAML(raw []byte, path []string, set map[string]any) ([]byte, error) {
 	var doc yaml.Node
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
@@ -300,6 +309,18 @@ func patchYAMLTopLevel(raw []byte, set map[string]any) ([]byte, error) {
 	m := doc.Content[0]
 	if m.Kind != yaml.MappingNode {
 		return nil, errors.New("config.yaml must be a mapping at the top level")
+	}
+	for _, k := range path {
+		var next *yaml.Node
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == k {
+				next = m.Content[i+1]
+			}
+		}
+		if next == nil || next.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s is not a mapping in config.yaml: change it there", strings.Join(path, "."))
+		}
+		m = next
 	}
 	keys := slices.Sorted(maps.Keys(set))
 	for _, k := range keys {

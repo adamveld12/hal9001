@@ -150,6 +150,8 @@ type RuntimeConfig struct {
 	// elicitation/create instead of session/request_permission (omp); without
 	// it they refuse those tools outright.
 	Elicitation bool `json:"elicitation,omitempty"`
+	// ShellFileAccess is spec.Runtime.ShellFileAccess, for the hal tools of the run.
+	ShellFileAccess bool `json:"shell_file_access,omitempty"`
 	// SessionMeta is sent as `_meta` on session/new and session/load. It
 	// carries runtime-specific session options, e.g. for claude-agent-acp
 	// {"claudeCode": {"options": {"settingSources": ["project"]}}} so the

@@ -352,7 +352,7 @@ func (s *session) agentSessionLocked() (*agent.Session, error) {
 		return nil, fmt.Errorf("runtime %q is no longer configured in config.yaml", s.row.Runtime)
 	}
 	rs := tools.RunSpec{
-		Kind: tools.KindAssist, RunID: s.id,
+		Kind: tools.KindAssist, RunID: s.id, ShellFileAccess: rt.ShellFileAccess,
 		Info: func() tools.RunInfo {
 			info := tools.RunInfo{AssistSessionID: s.id}
 			if id := s.runID.Load(); id != nil {

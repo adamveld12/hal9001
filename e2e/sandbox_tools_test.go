@@ -33,10 +33,11 @@ func mcp(id, tool string, args map[string]any) step {
 func TestSandboxToolsAutoAndEscapes(t *testing.T) {
 	d, root := sandboxDaemon(t, "auto", "persistent", []step{
 		mcp("c1", "fs_write", map[string]any{"path": "notes/ok.txt", "expected_hash": "", "content": "hello"}),
-		mcp("c2", "shell", map[string]any{"command": "echo hi; cat notes/ok.txt"}),
+		mcp("c2", "shell", map[string]any{"command": "echo hi; grep . notes/ok.txt"}),
 		mcp("c3", "fs_read", map[string]any{"path": "../outside.txt"}),
 		mcp("c4", "fs_write", map[string]any{"path": "../evil.txt", "expected_hash": "", "content": "x"}),
 		mcp("c5", "fs_list", map[string]any{"path": "notes"}),
+		mcp("c6", "shell", map[string]any{"command": "cat notes/ok.txt"}),
 	})
 	runID := d.InjectRun("src", map[string]any{"id": "1"})
 	done := d.WaitRun(runID, "succeeded")
@@ -45,7 +46,7 @@ func TestSandboxToolsAutoAndEscapes(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(root, "notes", "ok.txt")); err != nil || string(got) != "hello" {
 		t.Fatalf("fs_write did not create the file in the workdir: %q %v", got, err)
 	}
-	for _, want := range []string{"mcp[c1] is_error=false created notes/ok.txt: 5 bytes", "mcp[c2] is_error=false exit: 0", "stdout:\\nhi\\nhello", "mcp[c3] is_error=true", "mcp[c4] is_error=true", "ok.txt"} {
+	for _, want := range []string{"mcp[c1] is_error=false created notes/ok.txt: 5 bytes", "mcp[c2] is_error=false exit: 0", "stdout:\\nhi\\nhello", "mcp[c3] is_error=true", "mcp[c4] is_error=true", "ok.txt", "mcp[c6] is_error=true", "use the built-in read tools instead"} {
 		if !strings.Contains(tr, want) {
 			t.Errorf("transcript lacks %q:\n%s", want, tr)
 		}
@@ -97,7 +98,7 @@ func TestSandboxPolicyDenyIsRecordedAsDenied(t *testing.T) {
 	d.IdleSensor("src")
 	d.Prompt("p", "none", "go")
 	d.Runtime("fake", script{Turns: []turn{{When: inMode("default"), Steps: []step{
-		mcp("c1", "shell", map[string]any{"command": "echo keep > keep.txt"}),
+		mcp("c1", "shell", map[string]any{"command": "echo keep && touch keep.txt"}),
 		mcp("c2", "shell", map[string]any{"command": "rm -f keep.txt"}),
 		say("finished"),
 	}}}})
@@ -137,7 +138,7 @@ func TestSandboxWorkspaceSurvivesProposalPhases(t *testing.T) {
 			say(proposalPlan),
 		}},
 		{When: inMode("bypass"), Steps: []step{
-			mcp("e1", "shell", map[string]any{"command": "cat plan.txt"}),
+			mcp("e1", "shell", map[string]any{"command": "grep . plan.txt"}),
 			say("executed"),
 		}},
 	}})

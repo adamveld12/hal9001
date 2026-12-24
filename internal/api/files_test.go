@@ -472,6 +472,30 @@ func TestSettingsAreRedactedAndPatchedInPlace(t *testing.T) {
 	}
 }
 
+func TestRuntimeShellFileAccessIsPatchedInPlace(t *testing.T) {
+	e := newEnv(t)
+	e.writeHome("config.yaml", configWithSecrets)
+	e.do("PATCH", "/api/settings", map[string]any{"max_agent_runs": 4}).want(200) // loads the config
+
+	var rt struct {
+		Access bool `json:"shell_file_access"`
+	}
+	for _, want := range []bool{true, false} {
+		e.do("PATCH", "/api/runtimes/claude", map[string]any{"shell_file_access": want}).want(200).decode(&rt)
+		if rt.Access != want {
+			t.Errorf("shell_file_access = %v, want %v", rt.Access, want)
+		}
+	}
+	file := e.readHome("config.yaml")
+	for _, keep := range []string{"# keep this comment", "sk-live-runtime-secret", "    shell_file_access: false"} {
+		if !strings.Contains(file, keep) {
+			t.Errorf("config.yaml lacks %q:\n%s", keep, file)
+		}
+	}
+	e.do("PATCH", "/api/runtimes/nope", map[string]any{"shell_file_access": true}).want(404)
+	e.do("PATCH", "/api/runtimes/claude", map[string]any{}).want(422)
+}
+
 func TestEnvValuesAreWriteOnly(t *testing.T) {
 	e := newEnv(t)
 	e.writeHome("env", "# secrets\nSLACK_TOKEN=xoxp-old-value # trailing\nLINEAR_API_KEY=lin-key\n")

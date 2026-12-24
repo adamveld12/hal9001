@@ -2712,6 +2712,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runtimes/{name}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        name: components["parameters"]["RuntimeName"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Change a runtime
+     * @description Merge patch of the editable fields of the runtime in `config.yaml`; the rest is edited in the file. Applies to
+     *     agent runs and chat sessions that start afterwards. 409 `conflict` when `config.yaml` changed while it was written.
+     */
+    patch: operations["updateRuntime"];
+    trace?: never;
+  };
   "/api/runtimes/{name}/adapter": {
     parameters: {
       query?: never;
@@ -4500,6 +4523,11 @@ export interface components {
       };
       /** @description Advertise form elicitation so the runtime routes edit/MCP approvals to the harness (omp). */
       elicitation?: boolean;
+      /** @description true lets agents read and edit files with the `shell` tool. By default hal refuses commands such as `cat FILE`, `sed -i` or `echo ... > FILE` and tells the agent to use `fs_read` and `fs_write`. */
+      shell_file_access?: boolean;
+    };
+    RuntimePatch: {
+      shell_file_access?: boolean;
     };
     RuntimeSpawn: {
       args?: string[];
@@ -5342,6 +5370,8 @@ export interface components {
       /** @description Result of the last probe since the daemon started. */
       last_probe: components["schemas"]["ProbeResult"] | null;
       detection: components["schemas"]["RuntimeDetection"];
+      /** @description Whether agents may read and edit files with the `shell` tool (see `RuntimeConfig`). */
+      shell_file_access: boolean;
     };
     /**
      * @description What hal9001 found for a runtime. `status`: `ready` (a command to start and you are signed in), `warning` (a
@@ -11882,6 +11912,40 @@ export interface operations {
       401: components["responses"]["Unauthorized"];
       403: components["responses"]["Forbidden"];
       415: components["responses"]["UnsupportedMediaType"];
+      default: components["responses"]["Error"];
+    };
+  };
+  updateRuntime: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        name: components["parameters"]["RuntimeName"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RuntimePatch"];
+      };
+    };
+    responses: {
+      /** @description The runtime after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Runtime"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      415: components["responses"]["UnsupportedMediaType"];
+      422: components["responses"]["ValidationFailed"];
       default: components["responses"]["Error"];
     };
   };

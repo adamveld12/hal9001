@@ -212,6 +212,9 @@ type Runtime struct {
 	// Elicitation advertises form elicitation to the agent, which runtimes
 	// like omp need to route edit and MCP approvals to the harness.
 	Elicitation bool `yaml:"elicitation,omitempty" json:"elicitation,omitempty"`
+	// ShellFileAccess lets agents of the runtime read and edit files with shell commands (cat, sed -i, echo > file).
+	// By default hal refuses those and points the agent to its file tools.
+	ShellFileAccess bool `yaml:"shell_file_access,omitempty" json:"shell_file_access,omitempty"`
 }
 
 // RuntimeSpawn is extra argv and environment for one policy of a runtime.

@@ -32,6 +32,26 @@ other tool manager is needed. Everything else (modes, spawn flags, env, session 
 | `env` | Environment variables added to the agent process (all policies). |
 | `session_meta` | JSON object sent as `_meta` on `session/new` and `session/load`. Lockdown keys win. |
 | `elicitation` | Advertise `elicitation.form` to the agent. Not needed for lockdown (the agent has nothing to ask about). |
+| `shell_file_access` | `true` lets agents read and edit files with the `shell` tool. Default `false`: see [File access through the shell](#file-access-through-the-shell). |
+
+### File access through the shell
+
+By default hal9001 refuses a `shell` command that reads or edits a file by hand and tells the agent to use the built-in
+tools instead. The check runs before the sandbox's approval policy, whatever its mode, and never asks you.
+
+| | Refused | Allowed |
+|---|---|---|
+| Edit (`fs_write`) | `sed -i`, `perl -i`, `cat`, `echo` or `printf` into a file (`>`, `>>`, a heredoc, `\| tee FILE`) | saving a program's output (`go test > log`, `go test \| tee log`), formatters, `git apply`, `cp`, `mv`, `rm` |
+| Read (`fs_read`) | `cat`, `head`, `tail`, `nl`, `less`, `more`, `bat` and `sed -n` on a file | the same commands on another command's output, or feeding one (`cat f \| jq .x`, `V=$(cat VERSION)`), `tail -f`, `/dev`, `/proc`, `/sys` |
+
+Files outside the workdir are refused too, and the file tools do not reach them: have agents clone and work inside the
+workdir. This guides agents and is not a security boundary: a script or `python -c` can still read and write files. Change
+it per runtime in Settings > Runtimes, with `PATCH /api/runtimes/{name}`, or in `config.yaml`:
+
+```yaml
+runtimes:
+  claude: {kind: claude, shell_file_access: true}
+```
 
 ## Lockdown
 
