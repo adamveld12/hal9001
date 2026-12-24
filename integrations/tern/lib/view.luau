@@ -3,6 +3,7 @@
 
 local detail = require("./view_detail")
 local inbox = require("./inbox")
+local sensors = require("./sensors")
 local state_ = require("./state")
 local store = require("./store")
 local times = require("./times")
@@ -15,8 +16,12 @@ local ui = tern.ui
 local view = {}
 
 local WIDE_COLS = 100
-local FILTERS =
-	{ { id = "all", label = "All" }, { id = "approvals", label = "Approvals" }, { id = "notes", label = "Notes" } }
+local FILTERS = {
+	{ id = "all", label = "All" },
+	{ id = "approvals", label = "Approvals" },
+	{ id = "notes", label = "Notes" },
+	{ id = "sensors", label = "Sensors" },
+}
 
 function view.wide(cx: BlockCx): boolean
 	return cx.cols >= WIDE_COLS
@@ -52,7 +57,7 @@ local function bar(state: State): Node
 			})
 		)
 	end
-	if state.filter ~= "approvals" then
+	if state.filter == "all" or state.filter == "notes" then
 		table.insert(
 			children,
 			w.button("Select", "select-mode", { on = state.selecting, size = "sm", variant = "quiet" })
@@ -121,6 +126,12 @@ local function banners(state: State, out: { Node })
 	if store.error ~= "" then
 		table.insert(out, w.line("failed", "Could not refresh: " .. store.error, "error", "hal.load-error"))
 	end
+	if state.filter == "sensors" and store.sensorsError ~= "" then
+		table.insert(
+			out,
+			w.line("sensors-failed", "Could not load sensors: " .. store.sensorsError, "error", "hal.load-error")
+		)
+	end
 	if store.truncated then
 		table.insert(out, w.line("truncated", "Only the first 1000 of each are loaded.", "muted", "hal.truncated"))
 	end
@@ -129,7 +140,9 @@ end
 local function item(state: State, row: inbox.Row): Node
 	local data = row.data
 	local p: { [string]: any } = { key = row.key, role = "hal.row" }
-	if row.kind == "approval" then
+	if row.kind == "sensor" then
+		return sensors.item(row.key, data)
+	elseif row.kind == "approval" then
 		local left = times.left(data.expires_at)
 		p.label = { ui.span(data.title, "strong") }
 		p.detail = { ui.span(data.details.command or data.description, "muted") }
@@ -152,7 +165,7 @@ local function item(state: State, row: inbox.Row): Node
 end
 
 local function list(state: State, cx: BlockCx): Node
-	local rows = inbox.rows(store.approvals, store.notes, state.filter)
+	local rows = inbox.rows(store.approvals, store.notes, store.sensors, state.filter)
 	local items: { Node } = {}
 	local selected: string? = nil
 	for _, row in rows do
@@ -164,6 +177,7 @@ local function list(state: State, cx: BlockCx): Node
 	local empty = if state.filter == "approvals"
 		then "No pending approvals"
 		elseif state.filter == "notes" then "No notes"
+		elseif state.filter == "sensors" then if store.sensors then "No sensors" else "Loading sensors…"
 		else "Nothing waiting"
 	return ui.node("col", { key = "list", role = "hal.list" }, {
 		ui.node("list", {

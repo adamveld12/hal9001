@@ -1,9 +1,10 @@
 --!strict
--- The detail pane: one approval or one note.
+-- The detail pane: one approval, note or sensor.
 
 local approval = require("./approval")
 local diff = require("./diff")
 local inbox = require("./inbox")
+local sensors = require("./sensors")
 local state_ = require("./state")
 local store = require("./store")
 local times = require("./times")
@@ -370,10 +371,12 @@ function detail.render(state: State): Node
 		table.insert(out, w.line("none", "Select an item and press Enter.", "muted"))
 		return ui.node("col", { key = "none", role = "hal.detail" }, out)
 	end
-	local kind = inbox.parseKey(key)
+	local kind, id = inbox.parseKey(key)
 	local data = store.details[key]
 	table.insert(out, w.button("Back to list", "back", { size = "sm", variant = "quiet", keys = { "esc" } }))
-	if data == nil then
+	if kind == "sensor" then
+		sensors.detail(state, key, id, out)
+	elseif data == nil then
 		table.insert(out, w.line("loading", store.missing[key] or "Loading…", "muted"))
 	elseif kind == "approval" then
 		if key == state.advancedTo then

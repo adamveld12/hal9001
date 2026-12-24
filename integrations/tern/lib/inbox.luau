@@ -2,22 +2,32 @@
 -- The web inbox's rules (web/src/pages/inbox): list order, question answers and interaction status.
 
 export type Note = { [string]: any }
-export type Row = { key: string, kind: "approval" | "note", id: string, data: any }
+export type Kind = "approval" | "note" | "sensor"
+export type Row = { key: string, kind: Kind, id: string, data: any }
 export type Selection = { choices: { string }, otherOn: boolean }
 
 local inbox = {}
 
-function inbox.key(kind: "approval" | "note", id: string): string
-	return (if kind == "approval" then "a-" else "n-") .. id
+function inbox.key(kind: Kind, id: string): string
+	return string.sub(kind, 1, 1) .. "-" .. id
 end
 
-function inbox.parseKey(key: string): ("approval" | "note", string)
-	return if string.sub(key, 1, 1) == "a" then "approval" else "note", string.sub(key, 3)
+function inbox.parseKey(key: string): (Kind, string)
+	local initial = string.sub(key, 1, 1)
+	local kind: Kind = if initial == "a" then "approval" elseif initial == "s" then "sensor" else "note"
+	return kind, string.sub(key, 3)
 end
 
 -- Pending approvals first (already in queue order), then notes in the server's priority order.
-function inbox.rows(approvals: { any }, notes: { Note }, filter: string): { Row }
+-- Sensors are a list of their own, never part of "all".
+function inbox.rows(approvals: { any }, notes: { Note }, sensors: { any }?, filter: string): { Row }
 	local rows: { Row } = {}
+	if filter == "sensors" then
+		for _, s in sensors or ({} :: { any }) do
+			table.insert(rows, { key = inbox.key("sensor", s.id), kind = "sensor", id = s.id, data = s })
+		end
+		return rows
+	end
 	if filter ~= "notes" then
 		for _, a in approvals do
 			table.insert(rows, { key = inbox.key("approval", a.id), kind = "approval", id = a.id, data = a })

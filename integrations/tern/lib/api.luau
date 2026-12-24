@@ -1,7 +1,7 @@
 --!strict
 -- One REST call to hal. No credentials are sent: hal trusts localhost and Tailscale identity.
 
-export type ErrorKind = "offline" | "auth" | "conflict" | "error"
+export type ErrorKind = "offline" | "auth" | "conflict" | "paused" | "timeout" | "error"
 export type Err = { kind: ErrorKind, message: string }
 
 local api = {}
@@ -21,18 +21,20 @@ local function failure(r: FetchResult): Err
 	local kind: ErrorKind = if r.status == 401 or r.status == 403
 		then "auth"
 		elseif r.status == 409 then "conflict"
+		elseif r.status == 423 then "paused"
 		else "error"
 	return { kind = kind, message = message }
 end
 
 -- `body` is raw JSON; hal wants a JSON content type on every request that is not a GET. On success
--- `cb` also gets the response text.
+-- `cb` also gets the response text. With a `patience`, running out of it is a "timeout", not an unreachable hal.
 function api.request(
 	base: string,
 	method: string,
 	path: string,
 	body: string?,
-	cb: (data: any, err: Err?, response: string?) -> ()
+	cb: (data: any, err: Err?, response: string?) -> (),
+	patience: number?
 )
 	local headers: { [string]: string } = { Accept = "application/json" }
 	local payload = body
@@ -40,7 +42,12 @@ function api.request(
 		headers["Content-Type"] = "application/json"
 		payload = payload or "{}"
 	end
-	tern.fetch(base .. path, { method = method, headers = headers, body = payload, timeout_ms = 20000 }, function(r)
+	local options = { method = method, headers = headers, body = payload, timeout_ms = patience or 20000 }
+	tern.fetch(base .. path, options, function(r)
+		if patience and r.timed_out then
+			cb(nil, { kind = "timeout", message = r.error or "timed out" })
+			return
+		end
 		if r.error ~= nil or r.status >= 300 then
 			cb(nil, failure(r))
 			return

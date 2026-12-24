@@ -33,6 +33,23 @@ function times.countdown(seconds: number): string
 	return if h > 0 then string.format("%dh %02dm", h, m) else string.format("%d:%02d", m, s)
 end
 
+-- How long until a scheduled time.
+function times.due(at: string?): string
+	local left = times.left(at)
+	if left == nil then
+		return ""
+	elseif left <= 0 then
+		return "due"
+	elseif left < 60 then
+		return `in {math.ceil(left)}s`
+	elseif left < 3600 then
+		return `in {left // 60}m`
+	elseif left < 86400 then
+		return `in {left // 3600}h`
+	end
+	return `in {left // 86400}d`
+end
+
 function times.ago(at: string?): string
 	local t = times.parse(at)
 	if t == nil then

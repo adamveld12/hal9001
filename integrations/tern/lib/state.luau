@@ -18,6 +18,8 @@ export type State = {
 	fieldKeys: { [string]: string },
 	steerOpen: boolean,
 	reasonOpen: boolean,
+	-- Run now with replay was clicked once and waits for its confirmation.
+	replayArmed: boolean,
 	picks: { [string]: inbox.Selection },
 	selecting: boolean,
 	selected: { [string]: boolean },

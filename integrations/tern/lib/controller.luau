@@ -35,7 +35,7 @@ local function alive(state: State): boolean
 end
 
 local function rows(state: State): { inbox.Row }
-	return inbox.rows(store.approvals, store.notes, state.filter)
+	return inbox.rows(store.approvals, store.notes, store.sensors, state.filter)
 end
 
 local function rowKeys(state: State): { string }
@@ -95,6 +95,7 @@ local function resetDrafts(state: State)
 	state.picks = {}
 	state.steerOpen = false
 	state.reasonOpen = false
+	state.replayArmed = false
 	if state.focus ~= "url" then
 		setFocus(state, nil)
 	end
@@ -297,12 +298,42 @@ end
 
 local function openWeb(state: State, cx: BlockCx)
 	local key = state.open or state.cursor
-	local path = "/inbox"
+	local path = if state.filter == "sensors" then "/sensors" else "/inbox"
 	if key then
 		local kind, id = inbox.parseKey(key)
-		path ..= (if kind == "approval" then "/approval/" else "/") .. id
+		path = if kind == "sensor"
+			then "/sensors/" .. id
+			else "/inbox" .. (if kind == "approval" then "/approval/" else "/") .. id
 	end
 	cx:open(store.url .. path)
+end
+
+-- Sensors have their own rows, so moving to or from them drops the cursor and the open detail.
+local function setFilter(state: State, filter: string)
+	if (state.filter == "sensors") ~= (filter == "sensors") then
+		close(state)
+		state.cursor, state.cursorAt = nil, 1
+		state.selecting, state.selected = false, {}
+	end
+	state.filter = filter
+	if filter == "sensors" then
+		store.refreshSensors()
+	end
+end
+
+local function setPaused(state: State, id: string, verb: "pause" | "resume")
+	store.send("sensor:" .. id, "POST", `/api/sensors/{id}/{verb}`, "{}", function(data, err)
+		if data then
+			for i, s in store.sensors or ({} :: { any }) do
+				if s.id == id then
+					(store.sensors :: { any })[i] = data
+				end
+			end
+		elseif err and alive(state) then
+			say(state, `Could not {verb} the sensor: {err.message}`, "error")
+			state.cx:render()
+		end
+	end)
 end
 
 local function editUrl(state: State)
@@ -425,7 +456,9 @@ local function handleKey(state: State, key: Key, cx: BlockCx): boolean
 		state.notice = nil
 		open(state, state.cursor)
 	elseif name == "escape" then
-		if state.open then
+		if state.replayArmed then
+			state.replayArmed = false
+		elseif state.open then
 			close(state)
 		elseif state.selecting then
 			state.selecting, state.selected = false, {}
@@ -434,7 +467,8 @@ local function handleKey(state: State, key: Key, cx: BlockCx): boolean
 		else
 			return false
 		end
-	elseif key.shift then
+	elseif key.shift or state.filter == "sensors" then
+		-- No key runs or changes a sensor.
 		return false
 	elseif name == "a" then
 		return decideByKey(state, "approve")
@@ -493,8 +527,9 @@ local function action(state: State, act: string, value: string, cx: BlockCx)
 		return
 	end
 	setFocus(state, nil)
+	local kind, id = inbox.parseKey(key or "")
 	if act == "filter" then
-		state.filter = value
+		setFilter(state, value)
 	elseif act == "refresh" or act == "retry" then
 		store.reload()
 	elseif act == "pause" or act == "resume" then
@@ -509,6 +544,23 @@ local function action(state: State, act: string, value: string, cx: BlockCx)
 		close(state)
 	elseif act == "web" then
 		openWeb(state, cx)
+	elseif kind == "sensor" and act == "run" then
+		state.replayArmed = false
+		store.poll(id, false)
+	elseif kind == "sensor" and act == "replay" then
+		state.replayArmed = true
+	elseif act == "replay-cancel" then
+		state.replayArmed = false
+	elseif kind == "sensor" and act == "replay-confirm" then
+		-- Only an armed confirmation starts live runs.
+		if state.replayArmed then
+			state.replayArmed = false
+			store.poll(id, true)
+		end
+	elseif kind == "sensor" and (act == "sensor-pause" or act == "sensor-resume") then
+		setPaused(state, id, if act == "sensor-pause" then "pause" else "resume")
+	elseif kind == "sensor" and act == "poll-dismiss" then
+		store.polls[id] = nil
 	elseif act == "reason" then
 		state.reasonOpen = not state.reasonOpen
 	elseif act == "approval" then
@@ -680,7 +732,8 @@ local function tick(state: State, n: number)
 			end
 		end
 	end
-	if counting then
+	-- Sensor rows show times relative to now.
+	if counting or state.filter == "sensors" then
 		state.cx:render()
 	end
 	tern.timer(1000, function()
@@ -704,6 +757,7 @@ local def: BlockDef<State> = {
 			fieldKeys = {},
 			steerOpen = false,
 			reasonOpen = false,
+			replayArmed = false,
 			picks = {},
 			selecting = false,
 			selected = {},
@@ -718,6 +772,9 @@ local def: BlockDef<State> = {
 			end,
 			open = function()
 				return state.open
+			end,
+			sensors = function()
+				return state.filter == "sensors"
 			end,
 		})
 		showStatus(state)

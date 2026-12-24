@@ -14,10 +14,17 @@ export type Subscriber = {
 	changed: () -> (),
 	-- The row key open in the block, whose full record is kept fresh.
 	open: () -> string?,
+	-- Whether the block lists sensors, which are only loaded then.
+	sensors: () -> boolean,
 }
+export type Poll = { run: any?, error: string? }
 
-local EVENTS = "status.changed,killswitch.changed,approval.created,approval.updated,inbox.created,inbox.updated"
+local EVENTS = "status.changed,killswitch.changed,approval.created,approval.updated,inbox.created,inbox.updated,"
+	.. "sensor.changed,sensor_run.created,sensor_run.updated,config.changed"
 local MAX_PAGES = 5
+local RECENT_RUNS = 10
+-- A manual poll answers only when it ends, and a sensor's own timeout has no upper bound.
+local POLL_PATIENCE_MS = 60 * 60 * 1000
 -- The daemon writes a keepalive every 15 s.
 local STALE_MS = 40000
 local MAX_BACKOFF_MS = 30000
@@ -36,6 +43,13 @@ local store = {
 	busy = {} :: { [string]: boolean },
 	-- Notes already marked read by opening them.
 	autoRead = {} :: { [string]: boolean },
+	-- nil until loaded.
+	sensors = nil :: { any }?,
+	sensorsError = "",
+	-- Recent runs by sensor row key.
+	sensorRuns = {} :: { [string]: { any } },
+	-- Outcome of the last Run now of each sensor id.
+	polls = {} :: { [string]: Poll },
 }
 
 local subscribers: { [number]: Subscriber } = {}
@@ -49,6 +63,8 @@ local retry: TimerHandle? = nil
 local refreshQueued = false
 local refreshing = false
 local again = false
+local sensorsLoading = false
+local sensorsAgain = false
 
 local function notify()
 	tern.chrome.refresh()
@@ -75,6 +91,7 @@ local function reset()
 	store.truncated = false
 	store.details = {}
 	store.missing = {}
+	store.sensors, store.sensorsError, store.sensorRuns = nil, "", {}
 end
 
 local function fail(err: api.Err)
@@ -91,7 +108,13 @@ local function fail(err: api.Err)
 end
 
 -- A request whose callback is dropped when the URL changed in between.
-local function request(method: string, path: string, body: string?, cb: (data: any, err: api.Err?) -> ())
+local function request(
+	method: string,
+	path: string,
+	body: string?,
+	cb: (data: any, err: api.Err?) -> (),
+	patience: number?
+)
 	local at = epoch
 	api.request(store.url, method, path, body, function(data, err, response)
 		if at == epoch and not stopped then
@@ -101,11 +124,23 @@ local function request(method: string, path: string, body: string?, cb: (data: a
 			end
 			cb(data, err)
 		end
-	end)
+	end, patience)
 end
 
 function store.fetchDetail(key: string)
 	local kind, id = inbox.parseKey(key)
+	if kind == "sensor" then
+		request("GET", `/api/sensors/{id}/runs?limit={RECENT_RUNS}`, nil, function(data, err)
+			if data then
+				store.sensorRuns[key] = data.items
+				store.missing[key] = nil
+			elseif err then
+				store.missing[key] = err.message
+			end
+			notify()
+		end)
+		return
+	end
 	local path = if kind == "approval" then "/api/approvals/" else "/api/inbox/"
 	request("GET", path .. id, nil, function(data, err)
 		if data then
@@ -139,6 +174,51 @@ local function pages(path: string, cb: (items: { any }?, more: boolean, err: api
 	page(nil, 1)
 end
 
+local function sensorsShown(): boolean
+	for _, s in subscribers do
+		if s.sensors() then
+			return true
+		end
+	end
+	return false
+end
+
+-- Apart from `load`, so frequent polls do not reload approvals and notes. One request at a time.
+function store.refreshSensors()
+	if stopped or not sensorsShown() then
+		return
+	end
+	if sensorsLoading then
+		sensorsAgain = true
+		return
+	end
+	sensorsLoading = true
+	request("GET", "/api/sensors", nil, function(data, err)
+		sensorsLoading = false
+		if data then
+			store.sensors, store.sensorsError = data.items, ""
+		elseif err then
+			store.sensorsError = err.message
+		end
+		notify()
+		if sensorsAgain then
+			sensorsAgain = false
+			store.refreshSensors()
+		end
+	end)
+end
+
+local function fetchOpenRuns()
+	local seen: { [string]: boolean } = {}
+	for _, s in subscribers do
+		local key = s.open()
+		if key and not seen[key] and inbox.parseKey(key) == "sensor" then
+			seen[key] = true
+			store.fetchDetail(key)
+		end
+	end
+end
+
 local function load()
 	refreshing = true
 	local left = 3
@@ -167,6 +247,7 @@ local function load()
 					store.fetchDetail(key)
 				end
 			end
+			store.refreshSensors()
 			notify()
 		end
 		if again then
@@ -222,6 +303,9 @@ local function onEvent(event: string, data: string)
 			notify()
 			store.refresh()
 		end
+	elseif event == "config.changed" or string.sub(event, 1, 6) == "sensor" then
+		store.refreshSensors()
+		fetchOpenRuns()
 	else
 		store.refresh()
 	end
@@ -321,6 +405,8 @@ function store.setUrl(value: string)
 	store.url = value
 	tern.kv.set("url", value)
 	refreshing, refreshQueued, again = false, false, false
+	sensorsLoading, sensorsAgain = false, false
+	store.polls = {}
 	store.busy = {}
 	store.autoRead = {}
 	reset()
@@ -342,7 +428,8 @@ function store.send(
 	method: string,
 	path: string,
 	body: string,
-	cb: (data: any, err: api.Err?) -> ()
+	cb: (data: any, err: api.Err?) -> (),
+	patience: number?
 ): boolean
 	if store.busy[key] then
 		return false
@@ -357,8 +444,30 @@ function store.send(
 		cb(data, err)
 		store.refresh()
 		notify()
-	end)
+	end, patience)
 	return true
+end
+
+-- Run now. `replay` also sends already-seen items to the flows again.
+function store.poll(id: string, replay: boolean)
+	local key = "poll:" .. id
+	if store.busy[key] then
+		return
+	end
+	store.polls[id] = nil
+	local body = if replay then tern.json.encode({ rerun_seen = true }) else "{}"
+	store.send(key, "POST", `/api/sensors/{id}/poll`, body, function(data, err)
+		if data then
+			store.polls[id] = { run = data }
+		elseif err then
+			local message = if err.kind == "conflict"
+				then "A poll of this sensor is already running."
+				elseif err.kind == "paused" then "Paused by the kill switch. Resume to poll."
+				elseif err.kind == "timeout" then "Still polling. The recent runs show how it ends."
+				else err.message
+			store.polls[id] = { error = message }
+		end
+	end, POLL_PATIENCE_MS)
 end
 
 function store.subscribe(id: number, subscriber: Subscriber)
